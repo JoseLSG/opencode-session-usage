@@ -1,0 +1,312 @@
+(function () {
+  var errors = [];
+  function assert(cond, msg) {
+    if (!cond) errors.push(msg);
+  }
+
+  window.onerror = function (message, source, lineno, colno, error) {
+    errors.push("UNCAUGHT: " + String(message) + " @ " + String(source) + ":" + String(lineno) + " :: " + (error && error.stack ? error.stack : ""));
+  };
+
+  try {
+    var exported = window.module.exports;
+    assert(exported && exported.__kind === "window", "defineWindow not exported");
+    assert(typeof window.__setup === "function", "setup not captured");
+
+    var sid = "ses_test0000000000000000000";
+    var fixtures = window.__fixtures || {};
+    var resourceCalls = [];
+    var sessionsChanged = { connect: 0, cb: null };
+    var routedChanged = { connect: 0, cb: null };
+
+    var mockSession = {
+      id: sid,
+      serverId: "local",
+      directory: "C:/workspace/demo-project",
+      title: "Demo session",
+      busy: false,
+      version: 12,
+      messagesVersion: 5,
+      cost: 0,
+      usage: { input: 31507, output: 712, reasoning: 2801, cacheRead: 48640, cacheWrite: 0 },
+      usageMessageId: "msg_test0000000000000000000",
+      providerId: "opencode",
+      modelId: "deepseek-v4.1-flash-free",
+      variant: "default",
+    };
+
+    var services = {
+      Sessions: {
+        Changed: {
+          Connect: function (cb) {
+            sessionsChanged.connect += 1;
+            sessionsChanged.cb = cb;
+          },
+        },
+        RoutedChanged: {
+          Connect: function (cb) {
+            routedChanged.connect += 1;
+            routedChanged.cb = cb;
+          },
+        },
+        Get: function (id) {
+          return id === sid ? mockSession : null;
+        },
+        Routed: function () {
+          return mockSession;
+        },
+      },
+      Server: {
+        EncodeUri: function (s) {
+          return encodeURIComponent(s);
+        },
+        Resource: function (path, version) {
+          resourceCalls.push({ path: path, version: version });
+          var mode = window.__resourceMode || "ready";
+          if (mode === "loading") {
+            return { status: "loading", json: undefined, text: undefined, generation: 0 };
+          }
+          if (mode === "error") {
+            return { status: "error", json: undefined, text: undefined, error: "synthetic failure", generation: 0 };
+          }
+          var found = null;
+          var keys = Object.keys(fixtures);
+          for (var i = 0; i < keys.length; i++) {
+            var k = keys[i];
+            if (k === path) found = fixtures[k];
+            else if (k.indexOf("/context/usage") >= 0 && path.indexOf("/context/usage") >= 0) found = fixtures[k];
+          }
+          if (found === null) {
+            return { status: "error", error: "no fixture for " + path, json: undefined, generation: 0 };
+          }
+          return { status: "ready", json: found, text: "", generation: 1 };
+        },
+      },
+      Layout: {
+        TogglePanel: function (panelId) {
+          window.__toggledPanel = panelId;
+        },
+        OpenPanel: function (panelId, options) {
+          window.__openedPanel = panelId;
+          window.__openOptions = options;
+        },
+      },
+    };
+
+    var captured = { panel: null, command: null, menu: null };
+    var fireCount = 0;
+    var ctx = {
+      GetService: function (name) {
+        if (!services[name]) throw new Error("unknown service " + name);
+        return services[name];
+      },
+      CreateSignal: function () {
+        return {
+          Fire: function () {
+            fireCount += 1;
+          },
+        };
+      },
+      AddPanel: function (spec) {
+        captured.panel = spec;
+      },
+      AddCommand: function (spec) {
+        captured.command = spec;
+      },
+      AddMenuItem: function (spec) {
+        captured.menu = spec;
+      },
+    };
+
+    exported.setup(ctx);
+    assert(captured.panel !== null, "panel not registered");
+    assert(captured.command !== null, "command not registered");
+    assert(captured.menu !== null, "session.panel menu item not registered");
+    assert(captured.menu.menu === "session.panel", "menu name");
+    assert(captured.menu.keybind === "session-usage.toggle", "menu keybind must reference published command id");
+    assert(captured.menu.title === "Usage" && captured.menu.icon === "status", "menu label/icon");
+    assert(captured.panel.launcher === false, "panel launcher must be off to avoid a duplicate shortcut-less + row");
+    assert(captured.menu.when(sid) === true, "menu item should show for current session");
+    assert(captured.menu.when("") === false, "menu item should hide without session");
+    assert(captured.menu.when("ses_missing") === false, "menu item should hide for unknown session");
+    captured.menu.run(sid);
+    assert(window.__openedPanel === "main", "menu item did not open panel");
+    assert(window.__openOptions && window.__openOptions.sessionId === sid, "menu item did not pass sessionId");
+    assert(sessionsChanged.connect === 1, "Sessions.Changed not connected");
+    assert(routedChanged.connect === 1, "Sessions.RoutedChanged not connected");
+
+    assert(captured.panel.id === "main", "panel id");
+    assert(captured.panel.title === "Usage", "panel title");
+    assert(captured.panel.width === 400, "panel width");
+    assert(typeof captured.panel.render === "function", "panel render missing");
+    assert(captured.command.bind === "mod+alt+u", "command bind");
+    assert(captured.command.requiresSession === true, "requiresSession");
+    captured.command.run();
+    assert(window.__toggledPanel === "main", "command did not toggle panel");
+
+    var memoKeys = [];
+    var mockView = {
+      Memo: function (key, version, build) {
+        memoKeys.push({ key: key, version: version });
+        return build();
+      },
+      Handler: function (fn) {
+        return fn;
+      },
+    };
+
+    var tree = captured.panel.render(mockView, {
+      sessionId: sid,
+      directory: "C:/workspace/demo-project",
+      active: true,
+      placement: "side",
+    });
+
+    assert(tree && tree.__ui === "col", "root is not a col");
+    assert(tree.props.w === "full" && tree.props.h === "full", "root not full size");
+    assert(memoKeys.length === 1 && memoKeys[0].key === "session-usage-panel", "memo not used");
+
+    var texts = [];
+    var uiCounts = {};
+    var allNodes = [];
+    function walk(node) {
+      if (!node || typeof node !== "object") return;
+      allNodes.push(node);
+      if (node.__ui) uiCounts[node.__ui] = (uiCounts[node.__ui] || 0) + 1;
+      if (node.__ui === "text") texts.push(String(node.text));
+      if (node.children) node.children.forEach(walk);
+    }
+    walk(tree);
+
+    function hasText(s) {
+      return texts.indexOf(s) >= 0;
+    }
+    function hasTextContaining(s) {
+      return texts.some(function (t) {
+        return t.indexOf(s) >= 0;
+      });
+    }
+    function hasButton(label) {
+      return allNodes.some(function (n) { return n.__ui === "button" && n.props && n.props.text === label; });
+    }
+    function hasBadge(label) {
+      return allNodes.some(function (n) { return n.__ui === "badge" && n.props && n.props.text === label; });
+    }
+    window.__has = hasText;
+
+    assert(hasText("Session Usage"), "missing panel heading");
+    assert(hasButton("Refresh"), "missing refresh button");
+    assert(hasText("Context"), "missing Context card");
+    assert(hasText("Context sources"), "missing Context sources");
+    assert(hasText("Session Totals"), "missing Session Totals");
+    assert(hasText("Last Assistant Message"), "missing Last Assistant Message");
+    assert(hasText("All Sessions"), "missing All Sessions");
+    assert(hasText("Models"), "missing Models");
+    assert(hasText("opencode/deepseek-v4.1-flash-free"), "model label not shown (Session modelId)");
+    assert(!hasTextContaining("opencode/ses_"), "session id used as model id");
+    assert(hasText("Input"), "missing Input metric");
+    assert(hasText("Output"), "missing Output metric");
+    assert(hasText("Reasoning"), "missing Reasoning metric");
+    assert(hasText("Cache read"), "missing Cache read metric");
+    assert(hasText("Cache write"), "missing Cache write metric");
+    assert(hasText("Cache hit"), "missing Cache hit metric");
+    assert(hasText("Daily steps"), "missing daily chart heading");
+
+    // Context fixture checks.
+    var ctxFixture = fixtures[Object.keys(fixtures).filter(function (k) { return k.indexOf("context/usage") >= 0; })[0]].data;
+    var expectedCtxPct = ((ctxFixture.estimatedTotal / ctxFixture.window.limit) * 100);
+    var pctRounded = (Math.round(expectedCtxPct * 10) / 10).toFixed(1) + "%";
+    assert(hasText(pctRounded), "context pct " + pctRounded + " not found; texts sample=" + texts.slice(0, 25).join(" | "));
+    assert(hasText("Shell"), "Shell bucket not shown");
+    assert(hasText("Code Mode"), "Code Mode bucket not shown");
+    assert(hasText("Compaction"), "Compaction bucket not shown");
+
+    // Session fixture checks.
+    var sessionFixture = fixtures["/api/session/" + sid].data;
+    var sInputTotal = sessionFixture.tokens.input + sessionFixture.tokens.cache.read + sessionFixture.tokens.cache.write;
+    var inputStr = String(sInputTotal).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+    assert(hasText(inputStr), "session total input " + inputStr + " not found");
+    assert(hasBadge("$0.00"), "cost badge missing");
+    assert(texts.some(function (t) { return t.indexOf("Other (") === 0; }), "models overflow row missing");
+
+    // Last message fixture checks (from mock Session.usage).
+    var lastInputTotal = 31507 + 48640;
+    var lastInputStr = String(lastInputTotal).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+    assert(hasText(lastInputStr), "last message input " + lastInputStr + " not found");
+
+    // Stats checks.
+    var statsFixture = fixtures["/api/experimental/session/stats"].data;
+    assert(hasText(statsFixture.sessions + ""), "stats sessions count missing");
+    assert(hasText(statsFixture.prompts + ""), "stats prompts count missing");
+    assert(hasText(statsFixture.steps + ""), "stats steps count missing");
+    assert(hasText(statsFixture.activeDays + ""), "stats active days missing");
+    assert(hasText(statsFixture.streak + "d"), "stats streak missing");
+    assert(uiCounts.progressBar >= 5, "expected several progress bars, got " + uiCounts.progressBar);
+    assert(uiCounts.chart === 1, "expected one chart, got " + uiCounts.chart);
+
+    // Refresh button should bump tick and fire signal; resource paths should include new version.
+    var refreshBtn = allNodes.filter(function (n) { return n.__ui === "button" && n.props && n.props.text === "Refresh"; })[0];
+    assert(refreshBtn && typeof refreshBtn.props.onPress === "function", "refresh button handler missing");
+    var beforeCalls = resourceCalls.length;
+    refreshBtn.props.onPress();
+    assert(fireCount >= 1, "refresh did not fire signal");
+    captured.panel.render(mockView, { sessionId: sid, directory: "C:/tmp", active: true, placement: "side" });
+    assert(resourceCalls.length > beforeCalls, "resources not re-requested");
+    assert(resourceCalls[resourceCalls.length - 1].version.indexOf(":1") >= 0, "refresh tick not in version");
+
+    // Simulate Sessions.Changed firing.
+    var beforeFire = fireCount;
+    sessionsChanged.cb();
+    assert(fireCount === beforeFire + 1, "Sessions.Changed did not fire signal");
+
+    // Missing session renders an empty state without throwing.
+    var emptyTree = captured.panel.render(mockView, { sessionId: "ses_missing", directory: "C:/tmp", active: true, placement: "side" });
+    var emptyTexts = [];
+    (function walkE(n) { if (!n) return; if (n.__ui === "text") emptyTexts.push(String(n.text)); if (n.children) n.children.forEach(walkE); })(emptyTree);
+    assert(emptyTexts.indexOf("No session selected.") >= 0, "missing session empty state");
+
+    // Loading and error states should render placeholder cards, not throw.
+    function collectTexts(node) {
+      var out = [];
+      (function w(n) { if (!n) return; if (n.__ui === "text") out.push(String(n.text)); if (n.children) n.children.forEach(w); })(node);
+      return out;
+    }
+    window.__resourceMode = "loading";
+    var loadingTree = captured.panel.render(mockView, { sessionId: sid, directory: "C:/tmp", active: true, placement: "side" });
+    var loadingTexts = collectTexts(loadingTree);
+    assert(loadingTexts.filter(function (t) { return t === "Loading\u2026"; }).length >= 3, "loading placeholders missing");
+    assert(loadingTexts.indexOf("Last Assistant Message") >= 0, "last message card missing in loading state");
+
+    window.__resourceMode = "error";
+    var errorTree = captured.panel.render(mockView, { sessionId: sid, directory: "C:/tmp", active: true, placement: "side" });
+    var errorTexts = collectTexts(errorTree);
+    assert(errorTexts.filter(function (t) { return t.indexOf("Could not load: synthetic failure") === 0; }).length >= 3, "error placeholders missing");
+    window.__resourceMode = "ready";
+
+    // Session with no last-step usage should show its placeholder.
+    var noUsageSession = Object.assign({}, mockSession, { usage: undefined, usageMessageId: undefined });
+    services.Sessions.Get = function (id) { return id === sid ? noUsageSession : null; };
+    var noUsageTree = captured.panel.render(mockView, { sessionId: sid, directory: "C:/tmp", active: true, placement: "side" });
+    var noUsageTexts = collectTexts(noUsageTree);
+    assert(noUsageTexts.indexOf("No assistant tokens yet.") >= 0, "no-usage placeholder missing");
+    services.Sessions.Get = function (id) { return id === sid ? mockSession : null; };
+
+    window.__result = {
+      ok: errors.length === 0 && window.__loadErrors.length === 0,
+      errors: errors.concat(window.__loadErrors),
+      uiCounts: uiCounts,
+      textCount: texts.length,
+      sampleTexts: texts.slice(0, 80),
+      resourceCalls: resourceCalls,
+      memoVersion: memoKeys[0] ? memoKeys[0].version : null,
+    };
+  } catch (e) {
+    errors.push("EXCEPTION: " + (e && e.stack ? e.stack : String(e)));
+    window.__result = {
+      ok: false,
+      errors: errors.concat(window.__loadErrors),
+    };
+  }
+
+  document.getElementById("out").textContent = JSON.stringify(window.__result, null, 2);
+})();

@@ -1,0 +1,6 @@
+id = "session-usage"
+name = "Session Usage"
+version = "0.1.0"
+contract = "1.22"
+entry = "init.js"
+description = "A right-side usage dashboard: context sources, session totals, last-message tokens, and all-time activity."

@@ -1,0 +1,41 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Session Usage plugin test</title></head>
+<body>
+<pre id="out">pending</pre>
+<script>
+window.__loadErrors = [];
+window.addEventListener("error", function (e) {
+  window.__loadErrors.push(String(e.message) + " @ " + String(e.filename) + ":" + String(e.lineno));
+});
+window.require = function (name) {
+  if (name === "@opencode/plugin") {
+    return {
+      defineWindow: function (setup) {
+        window.__setup = setup;
+        return { __kind: "window", setup: setup };
+      },
+    };
+  }
+  if (name === "@opencode/ui") {
+    var names = ["text", "badge", "row", "col", "button", "progressBar", "chart"];
+    var obj = {};
+    names.forEach(function (fn) {
+      obj[fn] = function (a, b) {
+        if (fn === "text") return { __ui: "text", text: a, props: b || {} };
+        if (fn === "row" || fn === "col") return { __ui: fn, props: a || {}, children: b || [] };
+        return { __ui: fn, props: a || {} };
+      };
+    });
+    return obj;
+  }
+  throw new Error("unknown require: " + name);
+};
+window.module = { exports: {} };
+window.exports = window.module.exports;
+</script>
+<script src="fixtures.js"></script>
+<script src="../init.js"></script>
+<script src="test.js"></script>
+</body>
+</html>

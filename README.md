@@ -4,9 +4,9 @@ A local [OpenCode Desktop](https://opencode.ai) GUI plugin that adds a **Usage**
 
 ## Preview
 
-![Synthetic preview of the Usage panel](docs/preview.png)
+![Usage panel in OpenCode Desktop](docs/preview.png)
 
-*Synthetic preview rendered from the offline test fixtures with `scripts/render-preview.ps1` — not a real session or desktop screenshot. The full panel is shown as two halves side by side (top cards on the left, lower cards on the right); colors approximate OpenCode's dark theme.*
+*Real capture of the Usage panel in OpenCode Desktop, cropped to the panel (the session list and chat are not included). The full panel is shown as two equal-height halves side by side: top cards on the left, lower cards on the right. Captured while a turn was still running, so Turn Timing shows its "in progress" note and the last turn is the latest closed one.*
 
 ## What it shows
 
@@ -161,7 +161,7 @@ BROWSER=/usr/bin/google-chrome bash test/run.sh
 
 All scripts auto-detect a Chromium browser (Edge/Chrome on Windows, `/usr/bin/microsoft-edge`, `/usr/bin/google-chrome`, or the standard Chrome/Edge app bundles on Linux/macOS); pass `-Browser` or `BROWSER` only for a non-standard install. On Linux, Chromium packages are usually at `/usr/bin/chromium` or `/usr/bin/chromium-browser`; pass that path explicitly. Under WSL the bash scripts call the Windows browser through interop (WSLInterop); if your distro has interop disabled, install Chromium inside WSL or register WSLInterop as root (`echo ':WSLInterop:M::MZ::/init:PF' > /proc/sys/fs/binfmt_misc/register`). Under Git Bash, `$HOME` is already the Windows home directory.
 
-Regenerate the synthetic README preview (`docs/preview.png`) with the same browser discovery:
+Render the synthetic fixture preview (`test/preview-synthetic.png`, a local dev artifact — the README image `docs/preview.png` is a real Desktop capture and is not overwritten) with the same browser discovery:
 
 ```powershell
 # Windows
@@ -176,9 +176,10 @@ pwsh -NoProfile -File scripts/render-preview.ps1
 ```bash
 # Linux, macOS, WSL, or Git Bash (optional output path argument)
 bash scripts/render-preview.sh
+# PowerShell equivalent of the optional output path: -OutFile <path.png>
 ```
 
-It loads `test/preview.html`, runs `init.js` against the sanitized fixtures, turns the real `ui.*` node tree into HTML, balances the cards across two 400px columns, and screenshots the composite at 2x via headless Edge/Chrome.
+It loads `test/preview.html`, runs `init.js` against the sanitized fixtures, turns the real `ui.*` node tree into HTML, balances the cards across two 400px columns, and screenshots the composite at 2x via headless Edge/Chrome. The fixture renderer never reads real session data; it is only a visual sanity check of `init.js` against the fixtures.
 
 Release checklist:
 
@@ -193,16 +194,16 @@ Layout:
 plugin.toml            GUI plugin manifest (id session-usage, contract 1.22)
 init.js                Window half: panel, command, + menu item, rendering
 package.json           Package metadata for GitHub/npm installs; exports ./gui-experimental -> ./plugin.toml
-docs/preview.png       Synthetic README preview rendered from the test fixtures
+docs/preview.png       Real OpenCode Desktop capture of the Usage panel (README preview)
 scripts/install-local.ps1   Copy plugin files into OpenCode's global plugins folder (PowerShell)
 scripts/install-local.sh    Same, for bash (Linux, macOS, WSL, Git Bash)
-scripts/render-preview.ps1  Render docs/preview.png with headless Edge/Chrome (PowerShell)
+scripts/render-preview.ps1  Render test/preview-synthetic.png with headless Edge/Chrome (PowerShell)
 scripts/render-preview.sh   Same, for bash
 scripts/lib/browser.sh      Shared bash browser discovery and path conversion
-test/                  Offline headless-browser test, preview renderer, and sanitized fixtures
+test/                  Offline headless-browser test, synthetic preview renderer, and sanitized fixtures
 ```
 
-No real desktop or session screenshots are committed to this repo. The README preview is a synthetic render of the panel using the sanitized test fixtures (`scripts/render-preview.ps1`).
+The only real screenshot committed is `docs/preview.png`, cropped to the Usage panel itself: it shows the panel's aggregate usage numbers, model identifiers, and tool names, with no session list, conversation text, or workspace paths. The synthetic fixture preview (`scripts/render-preview.ps1` / `.sh`) never reads real session data.
 
 ## Roadmap
 

@@ -15,6 +15,18 @@ All notable changes to this project are documented in this file.
   output path for the preview). `.gitattributes` pins `*.sh` to LF line endings
   and the scripts are marked executable in git.
 
+### Changed
+
+- README preview (`docs/preview.png`) is now a real OpenCode Desktop capture of
+  the **Usage** panel, cropped to the panel and laid out as two equal-height
+  halves side by side. It shows only the panel's own metrics, model
+  identifiers, and tool names — no session list, conversation text, or
+  workspace paths. The synthetic fixture renderer (`scripts/render-preview.ps1`
+  / `.sh`) now writes `test/preview-synthetic.png` by default instead of
+  overwriting the README image, and its test-double layout maps `grow: 1` to
+  `flex-basis: 0` so equal-width metric columns align across rows. Plugin code
+  and version are unchanged.
+
 ### Documentation
 
 - README Development section now shows both PowerShell and bash commands for
@@ -24,10 +36,6 @@ All notable changes to this project are documented in this file.
 - Development instructions now cover Linux and macOS (`pwsh -NoProfile -File ...`)
   alongside Windows PowerShell, and `scripts/install-local.ps1` defaults to the
   platform-neutral `$HOME/.config/opencode/plugins` path.
-- Added a synthetic two-column **Usage** panel preview (`docs/preview.png`) to
-  the README. It renders `init.js`'s real `ui.*` tree from the sanitized test
-  fixtures via `scripts/render-preview.ps1` (headless Edge/Chrome); no real
-  session or desktop data is used. Plugin code and version are unchanged.
 
 ## [0.3.1] - 2026-12-29
 

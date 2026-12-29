@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
-# Renders the synthetic README preview image with a headless Chromium browser.
+# Renders the synthetic fixture preview image with a headless Chromium browser.
 # Bash equivalent of scripts/render-preview.ps1 for Linux, macOS, WSL, and
-# Git Bash. Optional first argument: output PNG path (default docs/preview.png).
+# Git Bash. Optional first argument: output PNG path (default
+# test/preview-synthetic.png). The README image docs/preview.png is a real
+# Desktop capture and is not touched by this script.
 set -euo pipefail
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$repo/scripts/lib/browser.sh"
 
-out="${1:-$repo/docs/preview.png}"
+out="${1:-$repo/test/preview-synthetic.png}"
 mkdir -p "$(dirname "$out")"
 out="$(cd "$(dirname "$out")" && pwd)/$(basename "$out")"
 

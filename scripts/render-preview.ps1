@@ -1,12 +1,14 @@
 <#
 .SYNOPSIS
-  Renders the synthetic README preview image with a headless Chromium browser.
+  Renders the synthetic fixture preview image with a headless Chromium browser.
 
 .DESCRIPTION
   Loads test/preview.html, which evaluates init.js against the sanitized test
   fixtures, turns the real ui.* node tree into HTML, and lays the cards out as
   two balanced 400px columns. The composite is then screenshotted at 2x into
-  docs/preview.png. No real session or desktop data is involved.
+  test/preview-synthetic.png (override with -OutFile). The README image
+  docs/preview.png is a real Desktop capture and is not touched by this script.
+  No real session or desktop data is involved.
 
   On Windows, this requires Microsoft Edge or Google Chrome. On macOS/Linux,
   pass -Browser with a Chromium-compatible executable path.
@@ -24,7 +26,7 @@ $page = Join-Path (Join-Path $root 'test') 'preview.html'
 if (-not (Test-Path $page)) { Write-Error "Preview page not found: $page" }
 
 if (-not $OutFile) {
-  $OutFile = Join-Path (Join-Path $root 'docs') 'preview.png'
+  $OutFile = Join-Path (Join-Path $root 'test') 'preview-synthetic.png'
 }
 $outDir = Split-Path -Parent $OutFile
 if (-not (Test-Path $outDir)) { New-Item -ItemType Directory -Force -Path $outDir | Out-Null }

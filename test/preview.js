@@ -1,6 +1,7 @@
-// Synthetic README preview: renders init.js's real ui.* node tree with the
-// sanitized test fixtures, lays the cards out as two balanced 400px columns,
-// and reports the composite height so a script can screenshot it headlessly.
+// Synthetic fixture preview (dev artifact, not the README image): renders
+// init.js's real ui.* node tree with the sanitized test fixtures, lays the
+// cards out as two balanced 400px columns, and reports the composite height
+// so a script can screenshot it headlessly.
 (function () {
   var meta = document.getElementById("meta");
   var comp = document.getElementById("composite");
@@ -109,9 +110,11 @@
         style.flex = "0 0 " + p.w + "px";
       }
       if (p.grow === 1) {
+        // Equal shares of the row's free space: basis 0 keeps sibling tiles
+        // (metric grids, bars beside captions) the same width across rows.
         style.flexGrow = "1";
         style.flexShrink = "1";
-        style.flexBasis = "auto";
+        style.flexBasis = "0px";
         style.minWidth = "0";
       }
       if (p.minW !== undefined) style.minWidth = p.minW + "px";
@@ -270,6 +273,7 @@
         content.className = "content";
         content.style.height = "auto";
         content.style.flexGrow = "0";
+        content.style.flexBasis = "auto";
         panel.appendChild(content);
       }
       return panel;

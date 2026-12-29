@@ -4,7 +4,22 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- Bash equivalents of the dev scripts: `scripts/install-local.sh`,
+  `scripts/render-preview.sh`, `test/run.sh`, and the shared
+  `scripts/lib/browser.sh` helper (browser discovery plus path conversion).
+  They run on native Linux/macOS, WSL (using the Windows Chrome/Edge browser
+  through interop and installing into the Windows profile), and Git Bash, and
+  mirror the PowerShell scripts (`BROWSER` / `PLUGINS_DIR` overrides, optional
+  output path for the preview). `.gitattributes` pins `*.sh` to LF line endings
+  and the scripts are marked executable in git.
+
 ### Documentation
+
+- README Development section now shows both PowerShell and bash commands for
+  install, test, and preview, including WSL interop and browser-detection
+  notes.
 
 - Development instructions now cover Linux and macOS (`pwsh -NoProfile -File ...`)
   alongside Windows PowerShell, and `scripts/install-local.ps1` defaults to the

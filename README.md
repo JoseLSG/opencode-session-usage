@@ -112,7 +112,10 @@ It declares no capabilities, makes no external network calls, writes no files, u
 
 ## Development
 
-The repo lives in your checkout; the running Desktop app loads the plugin copy from `~/.config/opencode/plugins/session-usage/` (`%USERPROFILE%\.config\opencode\plugins\session-usage` on Windows). The plugin is plain JavaScript with no OS-specific code; the dev scripts are PowerShell and work with Windows PowerShell 5.1 on Windows or [PowerShell 7](https://aka.ms/powershell) (`pwsh`) on Windows, Linux, and macOS.
+The repo lives in your checkout; the running Desktop app loads the plugin copy from `~/.config/opencode/plugins/session-usage/` (`%USERPROFILE%\.config\opencode\plugins\session-usage` on Windows). The plugin is plain JavaScript with no OS-specific code. The dev scripts come in two flavors with identical behavior — pick whichever fits your shell:
+
+- **PowerShell** (`scripts/*.ps1`, `test/run.ps1`): Windows PowerShell 5.1 on Windows, or [PowerShell 7](https://aka.ms/powershell) (`pwsh`) on Windows, Linux, and macOS.
+- **Bash** (`scripts/*.sh`, `test/run.sh`): Linux, macOS, WSL, and Git Bash for Windows. Shared browser discovery and path conversion live in `scripts/lib/browser.sh`.
 
 Sync the working files into the plugins folder for a live test:
 
@@ -126,7 +129,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\install-local.ps1
 pwsh -NoProfile -File scripts/install-local.ps1
 ```
 
-Pass `-PluginsDir <dir>` to install somewhere else. Then reload from **Settings → Extensions → Plugins** (or restart Desktop) and approve if prompted. For isolated Desktop development, `opencode-desktop --plugin-dir <folder>` runs a folder for one launch without approval prompts, `--plugin-hot` reloads on save, and `--plugin-index` prints every discovered plugin and its state.
+```bash
+# Linux, macOS, WSL, or Git Bash
+bash scripts/install-local.sh
+```
+
+Pass `-PluginsDir <dir>` (PowerShell) or a directory argument / `PLUGINS_DIR` (bash) to install somewhere else. Under WSL, `install-local.sh` defaults to the Windows profile (`%USERPROFILE%\.config\opencode\plugins`) because that is where Windows Desktop loads plugins; an explicit argument overrides it. Then reload from **Settings → Extensions → Plugins** (or restart Desktop) and approve if prompted. For isolated Desktop development, `opencode-desktop --plugin-dir <folder>` runs a folder for one launch without approval prompts, `--plugin-hot` reloads on save, and `--plugin-index` prints every discovered plugin and its state.
 
 Run the offline test (mocked `@opencode/plugin` and `@opencode/ui`, sanitized API fixtures, headless Edge/Chrome):
 
@@ -138,13 +146,20 @@ powershell -NoProfile -ExecutionPolicy Bypass -File test\run.ps1 -Browser "C:\Pr
 ```
 
 ```bash
-# Linux / macOS (PowerShell 7)
+# Linux / macOS / WSL / Git Bash (PowerShell 7)
 pwsh -NoProfile -File test/run.ps1
 # or point at a specific Chromium browser
 pwsh -NoProfile -File test/run.ps1 -Browser /usr/bin/google-chrome
 ```
 
-Both scripts auto-detect a Chromium browser (Edge/Chrome on Windows, `/usr/bin/microsoft-edge`, `/usr/bin/google-chrome`, or the standard Chrome/Edge app bundles on Linux/macOS); pass `-Browser` only for a non-standard install. On Linux, Chromium packages are usually at `/usr/bin/chromium` or `/usr/bin/chromium-browser`; pass that path to `-Browser`.
+```bash
+# Linux, macOS, WSL, or Git Bash
+bash test/run.sh
+# or point at a specific Chromium browser
+BROWSER=/usr/bin/google-chrome bash test/run.sh
+```
+
+All scripts auto-detect a Chromium browser (Edge/Chrome on Windows, `/usr/bin/microsoft-edge`, `/usr/bin/google-chrome`, or the standard Chrome/Edge app bundles on Linux/macOS); pass `-Browser` or `BROWSER` only for a non-standard install. On Linux, Chromium packages are usually at `/usr/bin/chromium` or `/usr/bin/chromium-browser`; pass that path explicitly. Under WSL the bash scripts call the Windows browser through interop (WSLInterop); if your distro has interop disabled, install Chromium inside WSL or register WSLInterop as root (`echo ':WSLInterop:M::MZ::/init:PF' > /proc/sys/fs/binfmt_misc/register`). Under Git Bash, `$HOME` is already the Windows home directory.
 
 Regenerate the synthetic README preview (`docs/preview.png`) with the same browser discovery:
 
@@ -156,6 +171,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\render-preview.ps1
 ```bash
 # Linux / macOS (PowerShell 7)
 pwsh -NoProfile -File scripts/render-preview.ps1
+```
+
+```bash
+# Linux, macOS, WSL, or Git Bash (optional output path argument)
+bash scripts/render-preview.sh
 ```
 
 It loads `test/preview.html`, runs `init.js` against the sanitized fixtures, turns the real `ui.*` node tree into HTML, balances the cards across two 400px columns, and screenshots the composite at 2x via headless Edge/Chrome.
@@ -174,8 +194,11 @@ plugin.toml            GUI plugin manifest (id session-usage, contract 1.22)
 init.js                Window half: panel, command, + menu item, rendering
 package.json           Package metadata for GitHub/npm installs; exports ./gui-experimental -> ./plugin.toml
 docs/preview.png       Synthetic README preview rendered from the test fixtures
-scripts/install-local.ps1   Copy plugin files into OpenCode's global plugins folder
-scripts/render-preview.ps1  Render docs/preview.png with headless Edge/Chrome
+scripts/install-local.ps1   Copy plugin files into OpenCode's global plugins folder (PowerShell)
+scripts/install-local.sh    Same, for bash (Linux, macOS, WSL, Git Bash)
+scripts/render-preview.ps1  Render docs/preview.png with headless Edge/Chrome (PowerShell)
+scripts/render-preview.sh   Same, for bash
+scripts/lib/browser.sh      Shared bash browser discovery and path conversion
 test/                  Offline headless-browser test, preview renderer, and sanitized fixtures
 ```
 

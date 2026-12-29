@@ -2,6 +2,9 @@ const plugin = require("@opencode/plugin");
 const ui = require("@opencode/ui");
 
 const PANEL_ID = "main";
+const TIMING_PAGE_LIMIT = 100;
+const TIMING_RECENT_STEPS = 6;
+const TIMING_MAX_TOKENS_PER_SECOND = 3000;
 
 const BUCKET_LABELS = {
   shell: "Shell",
@@ -47,6 +50,28 @@ function fmtCost(value) {
   if (n === 0) return "$0.00";
   if (n < 0.01) return "$" + n.toFixed(4);
   return "$" + n.toFixed(2);
+}
+
+function fmtDuration(value) {
+  const n = Math.max(0, num(value));
+  if (n < 1000) return Math.round(n) + "ms";
+  if (n < 60000) return (n / 1000).toFixed(1) + "s";
+  if (n < 3600000) return Math.floor(n / 60000) + "m " + Math.floor((n % 60000) / 1000) + "s";
+  if (n < 86400000) return Math.floor(n / 3600000) + "h " + Math.floor((n % 3600000) / 60000) + "m";
+  return Math.floor(n / 86400000) + "d " + Math.floor((n % 86400000) / 3600000) + "h";
+}
+
+function fmtRate(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n <= 0) return "\u2013";
+  const rounded = n >= 100 ? Math.round(n) : Math.round(n * 10) / 10;
+  return String(rounded) + " tok/s";
+}
+
+function fmtShare(part, total) {
+  const t = num(total);
+  if (t <= 0) return "\u2013";
+  return fmtPct(Math.max(0, Math.min(100, (num(part) / t) * 100)));
 }
 
 function unwrap(json) {
@@ -396,6 +421,334 @@ function buildLastMessageCard(session) {
   ]);
 }
 
+function stepTimeFields(message) {
+  const m = message || {};
+  const t = m.time !== null && typeof m.time === "object" ? m.time : {};
+  function at(field) {
+    return t[field] !== undefined && t[field] !== null ? num(t[field]) : null;
+  }
+  return {
+    created: at("created"),
+    firstToken: at("firstToken"),
+    streamed: at("streamed"),
+    completed: at("completed"),
+  };
+}
+
+function isTerminalAssistant(message) {
+  if (!message || message.type !== "assistant") return false;
+  const finish = message.finish;
+  const ended = typeof finish === "string" && finish !== "" && finish !== "tool-calls" && finish !== "unknown";
+  return Boolean(message.retry) || Boolean(message.error) || ended;
+}
+
+function hasHiddenReasoning(message, reasoning) {
+  if (num(reasoning) <= 0 || !Array.isArray(message.content)) return false;
+  let visible = 0;
+  for (let i = 0; i < message.content.length; i++) {
+    const part = message.content[i];
+    if (part && part.type === "reasoning" && typeof part.text === "string") visible += part.text.length;
+  }
+  return visible < num(reasoning);
+}
+
+function measureAssistant(message) {
+  const t = stepTimeFields(message);
+  const result = {
+    message: message,
+    id: message && message.id ? String(message.id) : "",
+    failed: Boolean(message && (message.error || message.finish === "error")),
+    timed: false,
+    tools: 0,
+    ttftMs: 0,
+    modelMs: 0,
+    toolMs: 0,
+    decodeMs: 0,
+    tokens: 0,
+    tps: null,
+  };
+  const content = message && Array.isArray(message.content) ? message.content : [];
+  for (let i = 0; i < content.length; i++) {
+    if (content[i] && content[i].type === "tool") result.tools += 1;
+  }
+  if (result.failed || t.created === null || t.firstToken === null || t.streamed === null || t.completed === null) {
+    return result;
+  }
+  const tokens = message.tokens !== null && typeof message.tokens === "object" ? message.tokens : {};
+  const reasoning = num(tokens.reasoning);
+  const generated = num(tokens.output) + reasoning;
+  const decode = Math.max(0, t.streamed - t.firstToken);
+  const full = Math.max(0, t.streamed - t.created);
+  const implausible = generated > (decode / 1000) * TIMING_MAX_TOKENS_PER_SECOND;
+  const effectiveDecode = implausible || hasHiddenReasoning(message, reasoning) ? full : decode;
+  result.timed = true;
+  result.ttftMs = Math.max(0, t.firstToken - t.created);
+  result.modelMs = full;
+  result.toolMs = Math.max(0, t.completed - t.streamed);
+  result.decodeMs = effectiveDecode;
+  result.tokens = generated;
+  result.tps = generated > 0 && effectiveDecode > 0 ? generated / (effectiveDecode / 1000) : null;
+  return result;
+}
+
+// Picks the latest closed turn from a newest-first message page, following
+// OpenCode's own TUI turn rules: in V2 sessions the turn starts at the first
+// user/synthetic input after the previous idle marker; legacy sessions without
+// idle markers use the nearest input before the terminal assistant message.
+function selectTurn(messages) {
+  const len = messages.length;
+  let terminal = -1;
+  let legacy = true;
+  let nearestInput = -1;
+  let furthestInput = -1;
+  for (let i = 0; i < len; i++) {
+    const m = messages[i];
+    if (!m || typeof m !== "object") continue;
+    if (m.type === "idle") {
+      legacy = false;
+      if (terminal >= 0) break;
+    } else if (terminal < 0) {
+      if (isTerminalAssistant(m)) terminal = i;
+    } else if (m.type === "user" || m.type === "synthetic") {
+      if (nearestInput < 0) nearestInput = i;
+      furthestInput = i;
+    }
+  }
+  if (terminal < 0) return null;
+  const input = legacy ? nearestInput : furthestInput;
+  const last = input >= 0 ? input - 1 : len - 1;
+  const steps = [];
+  for (let i = terminal; i <= last; i++) {
+    const m = messages[i];
+    if (m && m.type === "assistant") steps.push(m);
+  }
+  const terminalTime = stepTimeFields(messages[terminal]);
+  let startMsg = input >= 0 ? messages[input] : null;
+  if (!startMsg && steps.length > 0) startMsg = steps[steps.length - 1];
+  const startTime = startMsg ? stepTimeFields(startMsg).created : null;
+  let wallMs = null;
+  if (startTime !== null && terminalTime.completed !== null) wallMs = Math.max(0, terminalTime.completed - startTime);
+  return { steps: steps, wallMs: wallMs, truncated: input < 0 };
+}
+
+function analyzeTurn(messages) {
+  if (!Array.isArray(messages)) return null;
+  const turn = selectTurn(messages);
+  if (!turn) return null;
+  const total = turn.steps.length;
+  const timed = [];
+  let failed = 0;
+  let untimed = 0;
+  for (let i = 0; i < turn.steps.length; i++) {
+    const step = measureAssistant(turn.steps[i]);
+    step.number = total - i;
+    if (step.failed) {
+      failed += 1;
+    } else if (!step.timed) {
+      untimed += 1;
+    } else {
+      timed.push(step);
+    }
+  }
+  timed.reverse();
+
+  let modelMs = 0;
+  let toolMs = 0;
+  let tokens = 0;
+  let decodeMs = 0;
+  const ttfts = [];
+  for (let i = 0; i < timed.length; i++) {
+    modelMs += timed[i].modelMs;
+    toolMs += timed[i].toolMs;
+    tokens += timed[i].tokens;
+    decodeMs += timed[i].decodeMs;
+    ttfts.push(timed[i].ttftMs);
+  }
+  ttfts.sort(function (a, b) { return a - b; });
+  let medianTtft = null;
+  if (ttfts.length > 0) {
+    const mid = Math.floor(ttfts.length / 2);
+    medianTtft = ttfts.length % 2 === 1 ? ttfts[mid] : (ttfts[mid - 1] + ttfts[mid]) / 2;
+  }
+  const wallMs = turn.wallMs;
+  const accounted = wallMs !== null ? wallMs : modelMs + toolMs;
+  const shareBase = Math.max(accounted, modelMs + toolMs);
+  const otherMs = wallMs !== null ? Math.max(0, wallMs - modelMs - toolMs) : null;
+  return {
+    total: total,
+    timed: timed,
+    recent: timed.slice(-TIMING_RECENT_STEPS).reverse(),
+    failed: failed,
+    untimed: untimed,
+    wallMs: wallMs,
+    modelMs: modelMs,
+    toolMs: toolMs,
+    otherMs: otherMs,
+    shareBase: shareBase,
+    medianTtft: medianTtft,
+    firstTtft: timed.length > 0 ? timed[0].ttftMs : null,
+    tokens: tokens,
+    decodeMs: decodeMs,
+    tps: tokens > 0 && decodeMs > 0 ? tokens / (decodeMs / 1000) : null,
+    truncated: turn.truncated,
+  };
+}
+
+function stepLabel(step) {
+  let label = "Step " + fmtInt(step.number);
+  if (step.tools > 0) label += " \u00b7 " + fmtInt(step.tools) + (step.tools === 1 ? " tool" : " tools");
+  return label;
+}
+
+function buildTimingCard(state, session) {
+  const busy = Boolean(session && session.busy);
+  if (!Array.isArray(state.data)) {
+    if (state.error) return placeholderCard("timing", "Turn Timing", state.error);
+    if (state.data !== null && state.data !== undefined) {
+      return card("timing", "Turn Timing", null, [
+        ui.text("No timing data yet.", { key: "timing-empty", size: 12, color: "text-weak", wrap: true }),
+      ]);
+    }
+    return placeholderCard("timing", "Turn Timing", null);
+  }
+  const a = analyzeTurn(state.data);
+  if (!a) {
+    return card("timing", "Turn Timing", busy ? "running" : null, [
+      ui.text(busy ? "Waiting for the first completed step." : "No timing data yet.", {
+        key: "timing-empty",
+        size: 12,
+        color: "text-weak",
+        wrap: true,
+      }),
+    ]);
+  }
+  if (a.timed.length === 0) {
+    const emptyNodes = [
+      ui.text(a.failed > 0 ? "No completed steps yet." : "No timing data yet.", {
+        key: "timing-empty",
+        size: 12,
+        color: "text-weak",
+        wrap: true,
+      }),
+    ];
+    if (a.failed > 0) {
+      emptyNodes.push(ui.text(fmtInt(a.failed) + " failed excluded", { key: "timing-failed", size: 11, color: "text-weaker", noWrap: true }));
+    }
+    return card("timing", "Turn Timing", null, emptyNodes);
+  }
+
+  const nodes = [];
+  const stepWord = a.total === 1 ? " step" : " steps";
+  const scope = a.truncated
+    ? "Latest " + fmtInt(a.total) + stepWord + " \u00b7 page truncated"
+    : "Last turn \u00b7 " + fmtInt(a.total) + stepWord;
+  const scopeRow = [
+    ui.text(scope, { key: "scope-text", size: 11, color: "text-weak", grow: 1, minW: 0, noWrap: true, truncate: true }),
+  ];
+  if (a.failed > 0) {
+    scopeRow.push(ui.text(fmtInt(a.failed) + " failed excluded", { key: "scope-failed", size: 11, color: "text-weaker", noWrap: true }));
+  }
+  nodes.push(ui.row({ key: "timing-scope", w: "full", align: "center", gap: 8, justify: "between" }, scopeRow));
+
+  nodes.push(metricGrid([
+    {
+      key: "turn",
+      label: "Turn time",
+      value: a.wallMs !== null ? fmtDuration(a.wallMs) : "\u2013",
+      help: "From the turn's prompt to the last step completing",
+    },
+    {
+      key: "ttft",
+      label: "TTFT",
+      value: a.medianTtft !== null ? fmtDuration(a.medianTtft) : "\u2013",
+      help: "First-token latency, median across timed steps" + (a.firstTtft !== null ? ". First step: " + fmtDuration(a.firstTtft) : ""),
+    },
+    {
+      key: "rate",
+      label: "Throughput",
+      value: fmtRate(a.tps),
+      help: "Output + reasoning tokens per second of decode time after the first token",
+    },
+    {
+      key: "tool-share",
+      label: "Tool share",
+      value: fmtShare(a.toolMs, a.shareBase),
+      help: "Share of turn time spent after the model stream ends",
+    },
+  ]));
+
+  const showOther = a.otherMs !== null && a.otherMs >= 100;
+  const caption = "Model " + fmtDuration(a.modelMs) + " \u00b7 Tool " + fmtDuration(a.toolMs) + (showOther ? " \u00b7 Other " + fmtDuration(a.otherMs) : "");
+  const captionHelp =
+    "Model " + fmtShare(a.modelMs, a.shareBase) + " \u00b7 Tool " + fmtShare(a.toolMs, a.shareBase) + (showOther ? " \u00b7 Other " + fmtShare(a.otherMs, a.shareBase) : "") +
+    " of turn time. Model = step start to end of stream (includes TTFT); Tool = stream end to step complete (tool execution and waiting); Other = queueing, gaps, and failed steps.";
+  nodes.push(ui.col({ key: "timing-split", w: "full", gap: 4, help: captionHelp }, [
+    ui.progressBar({
+      key: "timing-bar",
+      w: "full",
+      value: a.toolMs,
+      max: a.shareBase > 0 ? a.shareBase : 1,
+      tone: "accent",
+      height: 6,
+      label: "Tool share of turn time",
+    }),
+    ui.text(caption, {
+      key: "timing-legend",
+      size: 11,
+      color: "text-weak",
+      mono: true,
+      tabular: true,
+      noWrap: true,
+      truncate: true,
+    }),
+  ]));
+
+  if (busy) {
+    nodes.push(ui.text("Turn in progress \u2014 the next turn updates when it finishes (or press Refresh).", {
+      key: "timing-busy",
+      size: 11,
+      color: "text-weaker",
+      wrap: true,
+    }));
+  }
+
+  if (a.recent.length > 0) {
+    nodes.push(ui.text("Recent steps", { key: "steps-title", size: 11, weight: "semibold", color: "text-weak", noWrap: true }));
+    for (let i = 0; i < a.recent.length; i++) {
+      const step = a.recent[i];
+      nodes.push(ui.col({ key: "step-" + (step.id || String(step.number)), w: "full", gap: 2 }, [
+        ui.row({ w: "full", align: "center", gap: 8, justify: "between" }, [
+          ui.text(stepLabel(step), {
+            size: 11,
+            color: "text-base",
+            grow: 1,
+            minW: 0,
+            noWrap: true,
+            truncate: true,
+          }),
+          ui.text(fmtRate(step.tps), {
+            size: 11,
+            color: "text-weak",
+            mono: true,
+            tabular: true,
+            noWrap: true,
+          }),
+        ]),
+        ui.text("TTFT " + fmtDuration(step.ttftMs) + " \u00b7 model " + fmtDuration(step.modelMs) + " \u00b7 tool " + fmtDuration(step.toolMs), {
+          size: 10,
+          color: "text-weaker",
+          mono: true,
+          tabular: true,
+          noWrap: true,
+          truncate: true,
+        }),
+      ]));
+    }
+  }
+
+  return card("timing", "Turn Timing", a.wallMs !== null ? fmtDuration(a.wallMs) : null, nodes);
+}
+
 function buildOverallCard(state) {
   if (!state.data) return placeholderCard("overall", "All Sessions", state.error);
   const st = state.data;
@@ -575,7 +928,7 @@ module.exports = plugin.defineWindow(function (ctx) {
   ctx.AddPanel({
     id: PANEL_ID,
     title: "Usage",
-    description: "Session context, tokens, cache, and all-time activity",
+    description: "Session context, tokens, timing, cache, and all-time activity",
     icon: "status",
     order: 30,
     launcher: false,
@@ -593,9 +946,25 @@ module.exports = plugin.defineWindow(function (ctx) {
       const contextRes = Server.Resource("/api/experimental/session/" + encoded + "/context/usage?topItems=1", baseVersion);
       const statsRes = Server.Resource("/api/experimental/session/stats", baseVersion);
 
+      // Turn timing reads the message page, which carries full message content,
+      // so refresh it once per turn completion (or on Refresh) rather than on
+      // every messagesVersion bump during streaming or between steps.
+      const timingVersion = [
+        String(sid),
+        session && session.busy ? "busy" : "idle",
+        String(session && session.usageMessageId ? session.usageMessageId : ""),
+        String(session && session.usageCreated !== undefined && session.usageCreated !== null ? session.usageCreated : ""),
+        String(refreshTick),
+      ].join(":");
+      const timingRes = Server.Resource(
+        "/api/session/" + encoded + "/message?order=desc&limit=" + String(TIMING_PAGE_LIMIT),
+        timingVersion
+      );
+
       const sessionState = readResource(sessionRes);
       const contextState = readResource(contextRes);
       const statsState = readResource(statsRes);
+      const timingState = readResource(timingRes);
 
       const memoVersion = [
         String(sid),
@@ -605,9 +974,12 @@ module.exports = plugin.defineWindow(function (ctx) {
         messagesVersion,
         String(session && session.usage ? JSON.stringify(session.usage) : ""),
         String(session && session.usageMessageId ? session.usageMessageId : ""),
+        String(session && session.usageCreated !== undefined && session.usageCreated !== null ? session.usageCreated : ""),
+        String(session && session.busy ? "busy" : "idle"),
         String(sessionRes && sessionRes.generation !== undefined ? sessionRes.generation : -1),
         String(contextRes && contextRes.generation !== undefined ? contextRes.generation : -1),
         String(statsRes && statsRes.generation !== undefined ? statsRes.generation : -1),
+        String(timingRes && timingRes.generation !== undefined ? timingRes.generation : -1),
       ].join("|");
 
       return view.Memo("session-usage-panel", memoVersion, function () {
@@ -623,7 +995,7 @@ module.exports = plugin.defineWindow(function (ctx) {
         const header = ui.row({ key: "header", w: "full", align: "center", gap: 8, px: 14, pt: 12, pb: 8 }, [
           ui.col({ key: "heading", grow: 1, minW: 0, gap: 1 }, [
             ui.text("Session Usage", { size: 15, weight: "semibold", color: "text-strong", noWrap: true, truncate: true }),
-            ui.text("Context, tokens & cache", { size: 11, color: "text-weak", noWrap: true, truncate: true }),
+            ui.text("Context, tokens, timing & cache", { size: 11, color: "text-weak", noWrap: true, truncate: true }),
           ]),
           ui.button({
             key: "refresh",
@@ -641,6 +1013,7 @@ module.exports = plugin.defineWindow(function (ctx) {
           buildContextCard(contextState),
           buildSessionCard(sessionState),
           buildLastMessageCard(session),
+          buildTimingCard(timingState, session),
           buildOverallCard(statsState),
           buildModelsCard(statsModels),
         ]);
@@ -668,8 +1041,8 @@ module.exports = plugin.defineWindow(function (ctx) {
   ctx.AddCommand({
     id: "toggle",
     title: "Usage: Toggle session usage panel",
-    description: "Open the token, cache, and context dashboard for the current session",
-    keywords: "usage tokens context cache cost stats dashboard",
+    description: "Open the token, timing, cache, and context dashboard for the current session",
+    keywords: "usage tokens context cache cost stats dashboard timing latency ttft throughput",
     group: "Usage",
     bind: "mod+alt+u",
     requiresSession: true,

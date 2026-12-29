@@ -2,6 +2,37 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.2.0] - 2026-12-29
+
+### Added
+
+- **Turn Timing** card between *Last Assistant Message* and *All Sessions*:
+  - turn wall time badge and scope line (`Last turn · N steps`), with a
+    `N failed excluded` note for provider-error steps;
+  - tiles for Turn time, TTFT (median), Throughput (tok/s), and Tool share;
+  - a tool-share bar with `Model · Tool · Other` legend and help text;
+  - the last 6 completed steps, newest first, each with per-step TTFT,
+    model time, tool time, and tok/s;
+  - `running` badge and waiting notes while a turn has no completed step yet,
+    and a `Turn in progress` note when a closed turn is shown during a new one.
+- Turn selection, duration, and tok/s follow OpenCode's own TUI footer rules
+  (first `user`/`synthetic` after the previous `idle` marker; hidden-reasoning
+  and 3,000 tok/s fallbacks). Turns without a previous `idle` marker use the
+  nearest input; pages without any input are labelled `page truncated`.
+- New read-only fetch: `/api/session/{id}/message?order=desc&limit=100` via
+  `Server.Resource` (decoded JSON body; `items=true` returns only lightweight
+  index records, not messages). It refreshes when a turn finishes, when the
+  `usageMessageId` changes while idle, and on **Refresh** — not on every
+  streamed update or between steps.
+- Command/panel descriptions and keywords now mention timing, latency, TTFT,
+  and throughput; the header subtitle reads "Context, tokens, timing & cache".
+
+### Changed
+
+- Offline tests cover the timing card: idle-bounded turn selection, failed-step
+  exclusion, per-step rows, busy/refresh version keys, empty and waiting
+  states, hidden-reasoning fallback, and truncated pages.
+
 ## [0.1.0] - 2026-12-28
 
 ### Added

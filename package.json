@@ -1,7 +1,7 @@
 {
   "name": "opencode-session-usage",
-  "version": "0.1.0",
-  "description": "OpenCode Desktop GUI plugin: a session usage side panel with context sources, session totals, last-message tokens, and all-time activity.",
+  "version": "0.2.0",
+  "description": "OpenCode Desktop GUI plugin: a session usage side panel with context sources, session totals, last-message tokens, turn timing (TTFT, model vs tool time, tok/s), and all-time activity.",
   "license": "MIT",
   "author": "JoseLSG",
   "keywords": [
@@ -11,6 +11,8 @@
     "tokens",
     "context",
     "cache",
+    "timing",
+    "latency",
     "dashboard"
   ],
   "exports": {

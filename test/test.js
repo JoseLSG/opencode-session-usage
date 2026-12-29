@@ -60,8 +60,8 @@
         EncodeUri: function (s) {
           return encodeURIComponent(s);
         },
-        Resource: function (path, version) {
-          resourceCalls.push({ path: path, version: version });
+        Resource: function (path, version, items) {
+          resourceCalls.push({ path: path, version: version, items: items === true });
           var mode = window.__resourceMode || "ready";
           if (mode === "loading") {
             return { status: "loading", json: undefined, text: undefined, generation: 0 };
@@ -202,6 +202,7 @@
     assert(hasText("Last Assistant Message"), "missing Last Assistant Message");
     assert(hasText("All Sessions"), "missing All Sessions");
     assert(hasText("Models"), "missing Models");
+    assert(hasText("Turn Timing"), "missing Turn Timing card");
     assert(hasText("opencode/deepseek-v4.1-flash-free"), "model label not shown (Session modelId)");
     assert(!hasTextContaining("opencode/ses_"), "session id used as model id");
     assert(hasText("Input"), "missing Input metric");
@@ -244,6 +245,27 @@
     assert(uiCounts.progressBar >= 5, "expected several progress bars, got " + uiCounts.progressBar);
     assert(uiCounts.chart === 1, "expected one chart, got " + uiCounts.chart);
 
+    // Turn Timing checks (fixture: 2 timed steps + 1 failed step, bounded by idle markers).
+    var timingPath = "/api/session/" + sid + "/message?order=desc&limit=100";
+    assert(hasText("Last turn \u00b7 3 steps"), "timing scope label missing");
+    assert(hasText("1 failed excluded"), "failed-step note missing");
+    assert(hasText("7.6s"), "turn time 7.6s not found");
+    assert(hasText("900ms"), "median TTFT 900ms not found");
+    assert(hasText("90 tok/s"), "turn throughput 90 tok/s not found");
+    assert(hasText("13.4%"), "tool share 13.4% not found");
+    assert(hasText("Model 5.8s \u00b7 Tool 1.0s \u00b7 Other 820ms"), "timing legend missing");
+    assert(hasText("Recent steps"), "recent steps heading missing");
+    assert(hasText("Step 3"), "final step label missing");
+    assert(hasText("Step 1 \u00b7 2 tools"), "tool step label missing");
+    assert(hasText("100 tok/s"), "final step rate missing");
+    assert(hasText("80 tok/s"), "tool step rate missing");
+    assert(hasText("TTFT 1.0s \u00b7 model 3.0s \u00b7 tool 20ms"), "final step timings missing");
+    assert(hasText("TTFT 800ms \u00b7 model 2.8s \u00b7 tool 1.0s"), "tool step timings missing");
+    assert(!hasText("Step 2"), "failed step should not be listed as a timed step");
+    var timingCalls = resourceCalls.filter(function (c) { return c.path === timingPath; });
+    assert(timingCalls.length === 1 && timingCalls[0].items === false, "timing resource must use the decoded json body, not items=true");
+    assert(timingCalls[0].version === sid + ":idle:msg_test0000000000000000000::0", "timing version not keyed to idle + usageMessageId + tick, got " + (timingCalls[0] && timingCalls[0].version));
+
     // Refresh button should bump tick and fire signal; resource paths should include new version.
     var refreshBtn = allNodes.filter(function (n) { return n.__ui === "button" && n.props && n.props.text === "Refresh"; })[0];
     assert(refreshBtn && typeof refreshBtn.props.onPress === "function", "refresh button handler missing");
@@ -253,6 +275,8 @@
     captured.panel.render(mockView, { sessionId: sid, directory: "C:/tmp", active: true, placement: "side" });
     assert(resourceCalls.length > beforeCalls, "resources not re-requested");
     assert(resourceCalls[resourceCalls.length - 1].version.indexOf(":1") >= 0, "refresh tick not in version");
+    var refreshedTiming = resourceCalls[resourceCalls.length - 1];
+    assert(refreshedTiming.path === timingPath && refreshedTiming.version === sid + ":idle:msg_test0000000000000000000::1", "refresh did not re-key the timing resource");
 
     // Simulate Sessions.Changed firing.
     var beforeFire = fireCount;
@@ -274,14 +298,70 @@
     window.__resourceMode = "loading";
     var loadingTree = captured.panel.render(mockView, { sessionId: sid, directory: "C:/tmp", active: true, placement: "side" });
     var loadingTexts = collectTexts(loadingTree);
-    assert(loadingTexts.filter(function (t) { return t === "Loading\u2026"; }).length >= 3, "loading placeholders missing");
+    assert(loadingTexts.filter(function (t) { return t === "Loading\u2026"; }).length >= 4, "loading placeholders missing");
     assert(loadingTexts.indexOf("Last Assistant Message") >= 0, "last message card missing in loading state");
+    assert(loadingTexts.indexOf("Turn Timing") >= 0, "timing card missing in loading state");
 
     window.__resourceMode = "error";
     var errorTree = captured.panel.render(mockView, { sessionId: sid, directory: "C:/tmp", active: true, placement: "side" });
     var errorTexts = collectTexts(errorTree);
-    assert(errorTexts.filter(function (t) { return t.indexOf("Could not load: synthetic failure") === 0; }).length >= 3, "error placeholders missing");
+    assert(errorTexts.filter(function (t) { return t.indexOf("Could not load: synthetic failure") === 0; }).length >= 4, "error placeholders missing");
     window.__resourceMode = "ready";
+
+    function hasBadgeIn(node, label) {
+      var found = false;
+      (function w(n) {
+        if (!n) return;
+        if (n.__ui === "badge" && n.props && n.props.text === label) found = true;
+        if (n.children) n.children.forEach(w);
+      })(node);
+      return found;
+    }
+
+    // Busy turn: the timing version switches to busy and the card notes the in-progress turn.
+    var busySession = Object.assign({}, mockSession, { busy: true });
+    services.Sessions.Get = function (id) { return id === sid ? busySession : null; };
+    var busyBefore = resourceCalls.length;
+    var busyTree = captured.panel.render(mockView, { sessionId: sid, directory: "C:/tmp", active: true, placement: "side" });
+    var busyTexts = collectTexts(busyTree);
+    var busyTimingCalls = resourceCalls.slice(busyBefore).filter(function (c) { return c.path === timingPath; });
+    assert(busyTimingCalls.length === 1 && busyTimingCalls[0].version === sid + ":busy:msg_test0000000000000000000::1", "busy timing version not used, got " + (busyTimingCalls[0] && busyTimingCalls[0].version));
+    assert(busyTexts.some(function (t) { return t.indexOf("Turn in progress") === 0; }), "busy note missing");
+    assert(hasBadgeIn(busyTree, "7.6s"), "last turn badge missing while busy");
+    services.Sessions.Get = function (id) { return id === sid ? mockSession : null; };
+
+    // Empty / busy-without-closed-turn / hidden-reasoning / truncated-page timing states.
+    var timingFixture = fixtures[timingPath];
+    var savedTimingData = timingFixture.data;
+
+    timingFixture.data = [];
+    var noTimingTree = captured.panel.render(mockView, { sessionId: sid, directory: "C:/tmp", active: true, placement: "side" });
+    assert(collectTexts(noTimingTree).indexOf("No timing data yet.") >= 0, "no-timing placeholder missing");
+
+    services.Sessions.Get = function (id) { return id === sid ? busySession : null; };
+    var waitingTree = captured.panel.render(mockView, { sessionId: sid, directory: "C:/tmp", active: true, placement: "side" });
+    var waitingTexts = collectTexts(waitingTree);
+    assert(waitingTexts.indexOf("Waiting for the first completed step.") >= 0, "busy waiting state missing");
+    assert(hasBadgeIn(waitingTree, "running"), "running badge missing");
+    services.Sessions.Get = function (id) { return id === sid ? mockSession : null; };
+
+    // Hidden reasoning (empty reasoning text with reasoning tokens) falls back to streamed - created.
+    var hiddenData = JSON.parse(JSON.stringify(savedTimingData));
+    hiddenData.filter(function (m) { return m.id === "msg_step_tools"; })[0].content[0].text = "";
+    timingFixture.data = hiddenData;
+    var hiddenTree = captured.panel.render(mockView, { sessionId: sid, directory: "C:/tmp", active: true, placement: "side" });
+    var hiddenTexts = collectTexts(hiddenTree);
+    assert(hiddenTexts.indexOf("57.1 tok/s") >= 0, "hidden-reasoning per-step rate 57.1 tok/s missing");
+    assert(hiddenTexts.indexOf("75 tok/s") >= 0, "hidden-reasoning turn rate 75 tok/s missing");
+
+    // Legacy page without idle markers or inputs: only the fetched steps are shown and flagged as truncated.
+    timingFixture.data = [JSON.parse(JSON.stringify(savedTimingData.filter(function (m) { return m.id === "msg_step_final"; })[0]))];
+    var truncatedTree = captured.panel.render(mockView, { sessionId: sid, directory: "C:/tmp", active: true, placement: "side" });
+    var truncatedTexts = collectTexts(truncatedTree);
+    assert(truncatedTexts.indexOf("Latest 1 step \u00b7 page truncated") >= 0, "truncated-turn scope missing");
+    assert(truncatedTexts.indexOf("Step 1") >= 0, "truncated-turn step label missing");
+    assert(truncatedTexts.indexOf("3.0s") >= 0, "truncated-turn wall time 3.0s missing");
+    timingFixture.data = savedTimingData;
 
     // Session with no last-step usage should show its placeholder.
     var noUsageSession = Object.assign({}, mockSession, { usage: undefined, usageMessageId: undefined });

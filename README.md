@@ -1,6 +1,6 @@
 # opencode-session-usage
 
-A local [OpenCode Desktop](https://opencode.ai) GUI plugin that adds a **Usage** side-panel tab showing where a session's context is going and how many tokens you have used — current session, last assistant message, and all time.
+A local [OpenCode Desktop](https://opencode.ai) GUI plugin that adds a **Usage** side-panel tab showing where a session's context is going, how many tokens you have used, and how long the last turn took — current session, last assistant message, and all time.
 
 ## What it shows
 
@@ -10,6 +10,7 @@ A local [OpenCode Desktop](https://opencode.ai) GUI plugin that adds a **Usage**
 | **Context sources** | Top 7 prompt/context buckets (Shell, Reasoning, Compaction, Media, Tools & catalog, etc.) with share bars, plus `Other (n)`. |
 | **Session Totals** | Model label, cost badge, and the session's Input / Output / Reasoning / Cache read / Cache write / Cache hit metrics. |
 | **Last Assistant Message** | The same token breakdown for the latest assistant step, read from live session state. |
+| **Turn Timing** | Last completed turn: total time, median TTFT, throughput, tool share, a model/tool split bar, and the last 6 completed steps with per-step TTFT, model/tool time, and tok/s. |
 | **All Sessions** | Sessions, prompts, steps, active days, streak, cache hit, all-time tokens, recent daily-steps bar chart, and tool success/failure totals. |
 | **Models** | Top 6 models by total tokens with share bars and step counts, plus `Other (n models)`. |
 
@@ -20,6 +21,17 @@ How the numbers are derived:
 - **Context %** = `estimatedTotal` / `window.limit`; measured usage and the auto-compact threshold come from the context-usage endpoint.
 - **Other (n)** in Context sources aggregates buckets after the top 7. **Other (n models)** aggregates models after the top 6, ranked by total tokens (`input + output + reasoning + cache read + cache write`), and sums their steps.
 - The daily steps chart shows the last 14 active days returned by the stats endpoint.
+
+How Turn Timing is derived (from the session's newest message page, `order=desc&limit=100`):
+
+- **Turn** = the latest closed turn, using the same rules as OpenCode's TUI footer: it starts at the first `user` or `synthetic` message after the previous `idle` marker, and ends at the latest terminal assistant step (`stop`, `error`, or any finish other than `tool-calls`/`unknown`). Sessions without `idle` markers fall back to the nearest input before that step. While a new turn is still running, the last closed turn stays on screen with an "in progress" note.
+- **Turn time** = the turn's input `time.created` to the terminal assistant step's `time.completed`.
+- Per timed step: **TTFT** = `firstToken − created`; **model time** = `streamed − created` (TTFT through end of stream); **tool time** = `completed − streamed` (tool execution and any waiting after the stream ends).
+- **TTFT** tile = median across the turn's timed steps; the help text also shows the first step's TTFT.
+- **Throughput** = `(output + reasoning) / decode time`, where decode time is `streamed − firstToken`. As in OpenCode's TUI, a step falls back to `streamed − created` when its reasoning text is hidden (visible reasoning characters fewer than reasoning tokens) or when the result would exceed 3,000 tok/s.
+- **Tool share** = summed tool time ÷ turn time; the caption shows `Model`, `Tool`, and (when at least 100 ms) `Other`, which covers prompt queueing, gaps between steps, and failed steps.
+- Failed steps (provider errors) and unfinished steps are excluded from the sums and noted as `N failed excluded`. A turn that fills the whole 100-message page is labelled `page truncated`.
+- The message page is fetched once when a turn finishes (and on **Refresh**), not on every streamed update, because it includes full message and tool-output content. The plugin uses only timestamps and token counts.
 
 ## Requirements
 
@@ -75,7 +87,7 @@ Relative paths (`"./plugins/session-usage"`), absolute paths, and `file://` URLs
 - Or open the side panel's **`+`** menu and choose **Usage** (the `Ctrl+Alt+U` shortcut is shown beside it).
 - Or run the command palette (`Ctrl+P`) and search **Usage** → **Usage: Toggle session usage panel**.
 - The panel also appears as the **Usage** tab in the side-panel tab strip.
-- **Refresh** re-requests the data; the panel also updates automatically as the session changes.
+- **Refresh** re-requests the data (including a mid-turn timing snapshot); the panel also updates automatically as the session changes, and Turn Timing updates when a running turn finishes.
 
 ## Data and privacy
 
@@ -84,8 +96,9 @@ The plugin is read-only. It makes GET requests through OpenCode's resource cache
 - `/api/session/{id}` — session totals and model
 - `/api/experimental/session/{id}/context/usage?topItems=1` — context, cache, and source buckets
 - `/api/experimental/session/stats` — all-time stats, daily activity, and per-model usage
+- `/api/session/{id}/message?order=desc&limit=100` — newest 100 messages, used only for Turn Timing (timestamps and token counts)
 
-The **Last Assistant Message** card uses `Session.usage` already held in memory, so no message list is fetched.
+The **Last Assistant Message** card uses `Session.usage` already held in memory. The message page does contain message text and tool output, but the plugin never displays, stores, or forwards it; it reads only the turn structure, timestamps, and token counts. That request runs when the session opens, when a running turn finishes, and when you press **Refresh** — not on every streamed update.
 
 It declares no capabilities, makes no external network calls, writes no files, uses no durable stores, and sends no telemetry. The only persistent trace is OpenCode Desktop's own plugin approval record (tied to the SHA-256 hash of the plugin files); editing files may prompt for approval again.
 
@@ -130,8 +143,8 @@ No real desktop or session screenshots are committed to this repo.
 
 ## Roadmap
 
-- **Phase 2 (optional):** turn timing metrics — TTFT, model vs tool time, tok/s — when the data is available from OpenCode's API.
 - Wider context-source labels if the panel width allows.
+- Optional timing histograms or per-model timing comparisons.
 
 ## Credits and license
 

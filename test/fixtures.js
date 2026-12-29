@@ -48,6 +48,81 @@ window.__fixtures = {
       }
     }
   },
+  "/api/session/ses_test0000000000000000000/message?order=desc&limit=100": {
+    data: (function () {
+      var b = 1800000000000;
+      var model = { id: "deepseek-v4.1-flash-free", providerID: "opencode", variant: "default" };
+      function tool(id, name, created, ran, completed) {
+        return {
+          type: "tool",
+          id: id,
+          name: name,
+          executed: true,
+          state: { status: "completed", input: {}, content: [{ type: "text", text: "ok" }] },
+          time: { created: created, ran: ran, completed: completed },
+        };
+      }
+      // Newest first, as returned by order=desc. One closed V2 turn is bounded
+      // by two idle markers: two timed steps (one with two tools, 800ms TTFT,
+      // 80 tok/s) around one failed step, from the prompt at `b` to the final
+      // step completed at `b + 7640`. Older messages must not affect the turn.
+      return [
+        { id: "msg_idle_latest", time: { created: b + 7650 }, type: "idle", outcome: "succeeded" },
+        {
+          id: "msg_step_final",
+          time: { created: b + 4620, firstToken: b + 5620, streamed: b + 7620, completed: b + 7640 },
+          type: "assistant",
+          agent: "plan",
+          model: model,
+          cost: 0,
+          finish: "stop",
+          tokens: { input: 1000, output: 200, reasoning: 0, cache: { read: 5000, write: 0 } },
+          content: [{ type: "text", text: "Done." }],
+        },
+        {
+          id: "msg_step_failed",
+          time: { created: b + 3840, completed: b + 4600 },
+          type: "assistant",
+          agent: "plan",
+          model: model,
+          cost: 0,
+          finish: "error",
+          error: { type: "provider", message: "Rate limited", status: 429 },
+          content: [],
+        },
+        {
+          id: "msg_step_tools",
+          time: { created: b + 20, firstToken: b + 820, streamed: b + 2820, completed: b + 3820 },
+          type: "assistant",
+          agent: "plan",
+          model: model,
+          cost: 0,
+          finish: "tool-calls",
+          tokens: { input: 1000, output: 120, reasoning: 40, cache: { read: 5000, write: 0 } },
+          content: [
+            { type: "reasoning", text: "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", time: { created: b + 825, completed: b + 2000 } },
+            tool("tool_test_1", "shell", b + 2100, b + 2822, b + 3400),
+            tool("tool_test_2", "read", b + 2110, b + 2823, b + 3820),
+          ],
+        },
+        { id: "msg_user_latest", time: { created: b }, type: "user", text: "Run the checks" },
+        { id: "msg_idle_previous", time: { created: b - 5000 }, type: "idle", outcome: "succeeded" },
+        {
+          id: "msg_old_assistant",
+          time: { created: b - 20000, firstToken: b - 19000, streamed: b - 8000, completed: b - 5500 },
+          type: "assistant",
+          agent: "plan",
+          model: model,
+          cost: 0,
+          finish: "stop",
+          tokens: { input: 900, output: 9000, reasoning: 0, cache: { read: 0, write: 0 } },
+          content: [{ type: "text", text: "Earlier answer." }],
+        },
+        { id: "msg_old_user", time: { created: b - 21000 }, type: "user", text: "Earlier prompt" },
+      ];
+    })(),
+    cursor: { previous: "cursor_test_previous", next: "cursor_test_next" },
+  },
   "/api/experimental/session/stats": {
     data: {
       sessions: 17,

@@ -2,6 +2,15 @@
 
 All notable changes to this project are documented in this file.
 
+## [Unreleased]
+
+### Documentation
+
+- Added a synthetic two-column **Usage** panel preview (`docs/preview.png`) to
+  the README. It renders `init.js`'s real `ui.*` tree from the sanitized test
+  fixtures via `scripts/render-preview.ps1` (headless Edge/Chrome); no real
+  session or desktop data is used. Plugin code and version are unchanged.
+
 ## [0.3.1] - 2026-12-29
 
 ### Changed

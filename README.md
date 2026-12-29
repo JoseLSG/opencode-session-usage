@@ -2,6 +2,12 @@
 
 A local [OpenCode Desktop](https://opencode.ai) GUI plugin that adds a **Usage** side-panel tab showing where a session's context is going, how many tokens you have used, how long the last turn took, and which tools are slowest — current session, last assistant message, and all time.
 
+## Preview
+
+![Synthetic preview of the Usage panel](docs/preview.png)
+
+*Synthetic preview rendered from the offline test fixtures with `scripts/render-preview.ps1` — not a real session or desktop screenshot. The full panel is shown as two halves side by side (top cards on the left, lower cards on the right); colors approximate OpenCode's dark theme.*
+
 ## What it shows
 
 | Card | Contents |
@@ -124,6 +130,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File test\run.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File test\run.ps1 -Browser "C:\Program Files\Google\Chrome\Application\chrome.exe"
 ```
 
+Regenerate the synthetic README preview (`docs/preview.png`) with the same browser discovery:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\render-preview.ps1
+```
+
+It loads `test/preview.html`, runs `init.js` against the sanitized fixtures, turns the real `ui.*` node tree into HTML, balances the cards across two 400px columns, and screenshots the composite at 2x via headless Edge/Chrome.
+
 Release checklist:
 
 1. Update the version in `plugin.toml` and `package.json`.
@@ -137,11 +151,13 @@ Layout:
 plugin.toml            GUI plugin manifest (id session-usage, contract 1.22)
 init.js                Window half: panel, command, + menu item, rendering
 package.json           Package metadata for GitHub/npm installs; exports ./gui-experimental -> ./plugin.toml
-scripts/install-local.ps1  Copy plugin files into OpenCode's global plugins folder
-test/                  Offline headless-browser test and sanitized fixtures
+docs/preview.png       Synthetic README preview rendered from the test fixtures
+scripts/install-local.ps1   Copy plugin files into OpenCode's global plugins folder
+scripts/render-preview.ps1  Render docs/preview.png with headless Edge/Chrome
+test/                  Offline headless-browser test, preview renderer, and sanitized fixtures
 ```
 
-No real desktop or session screenshots are committed to this repo.
+No real desktop or session screenshots are committed to this repo. The README preview is a synthetic render of the panel using the sanitized test fixtures (`scripts/render-preview.ps1`).
 
 ## Roadmap
 

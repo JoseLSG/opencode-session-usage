@@ -1,0 +1,93 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Session Usage synthetic preview</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg-base: #141414;
+    --bg-frame: #0c0c0c;
+    --surface-1: #1c1c1c;
+    --surface-2: #242424;
+    --surface-3: #2b2b2b;
+    --border-weak: #2b2b2b;
+    --border-frame: #262626;
+    --text-strong: rgba(255, 255, 255, 0.94);
+    --text-base: rgba(255, 255, 255, 0.80);
+    --text-weak: rgba(255, 255, 255, 0.56);
+    --text-weaker: rgba(255, 255, 255, 0.36);
+    --accent: #64b1ff;
+    --status-danger: #ff7b7b;
+    --status-warning: #f0b74a;
+    --track: rgba(255, 255, 255, 0.09);
+    --mono: "JetBrains Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
+    --sans: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: var(--bg-frame); }
+  body { font-family: var(--sans); color: var(--text-base); -webkit-font-smoothing: antialiased; }
+  .composite { display: flex; align-items: flex-start; gap: 16px; padding: 20px; width: 856px; }
+  .panel { width: 400px; flex: 0 0 400px; background: var(--bg-base); border: 1px solid var(--border-frame); border-radius: 12px; overflow: hidden; display: flex; flex-direction: column; }
+  .panel.measure { position: absolute; left: -9999px; top: 0; }
+  .measure .content { visibility: hidden; }
+  .ui-text { min-width: 0; }
+  .badge {
+    display: inline-flex; align-items: center; justify-content: center;
+    padding: 3px 6px; border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 5px;
+    background: rgba(255, 255, 255, 0.04); color: var(--text-strong);
+    font-size: 11px; line-height: 1; white-space: nowrap; font-variant-numeric: tabular-nums;
+  }
+  .btn { display: inline-flex; align-items: center; justify-content: center; padding: 4px 9px; border-radius: 6px; font-size: 12px; line-height: 1.2; white-space: nowrap; color: var(--text-base); background: rgba(255, 255, 255, 0.04); }
+  .bar { position: relative; overflow: hidden; background: var(--track); border-radius: 999px; flex: 0 0 auto; }
+  .bar-fill { height: 100%; border-radius: 999px; background: var(--accent); }
+  .bar-fill.tone-accent { background: var(--accent); }
+  .bar-fill.tone-danger { background: var(--status-danger); }
+  .bar-fill.tone-warning { background: var(--status-warning); }
+  .bar-fill.tone-neutral { background: rgba(255, 255, 255, 0.5); }
+  .chart { width: 100%; display: flex; flex-direction: column; gap: 4px; }
+  .chart-bars { flex: 1 1 auto; display: flex; align-items: flex-end; gap: 3px; min-height: 0; }
+  .chart-bar { flex: 1 1 0%; min-height: 2px; border-radius: 2px 2px 0 0; background: var(--accent); opacity: 0.9; }
+  .chart-labels { display: flex; justify-content: space-between; font-size: 8px; line-height: 1; color: var(--text-weaker); font-variant-numeric: tabular-nums; }
+  #error { padding: 16px; color: var(--status-danger); font: 12px var(--mono); white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<div id="composite" class="composite"></div>
+<div id="meta" data-height="0" data-split="0" data-columns="0"></div>
+<script>
+window.__loadErrors = [];
+window.addEventListener("error", function (e) {
+  window.__loadErrors.push(String(e.message) + " @ " + String(e.filename) + ":" + String(e.lineno));
+});
+window.require = function (name) {
+  if (name === "@opencode/plugin") {
+    return {
+      defineWindow: function (setup) {
+        window.__setup = setup;
+        return { __kind: "window", setup: setup };
+      },
+    };
+  }
+  if (name === "@opencode/ui") {
+    var names = ["text", "badge", "row", "col", "button", "progressBar", "chart"];
+    var obj = {};
+    names.forEach(function (fn) {
+      obj[fn] = function (a, b) {
+        if (fn === "text") return { __ui: "text", text: a, props: b || {} };
+        if (fn === "row" || fn === "col") return { __ui: fn, props: a || {}, children: b || [] };
+        return { __ui: fn, props: a || {} };
+      };
+    });
+    return obj;
+  }
+  throw new Error("unknown require: " + name);
+};
+window.module = { exports: {} };
+window.exports = window.module.exports;
+</script>
+<script src="fixtures.js"></script>
+<script src="../init.js"></script>
+<script src="preview.js"></script>
+</body>
+</html>

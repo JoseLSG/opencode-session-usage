@@ -123,7 +123,7 @@ window.__fixtures = {
     })(),
     cursor: { previous: "cursor_test_previous", next: "cursor_test_next" },
   },
-  "/api/experimental/session/stats": {
+  "/api/experimental/session/stats?tools=detail": {
     data: {
       sessions: 17,
       subagents: 3,
@@ -137,8 +137,18 @@ window.__fixtures = {
       },
       cost: 0,
       tools: {
-        mode: "summary",
-        totals: { calls: 855, succeeded: 837, failed: 17, unfinished: 1 }
+        mode: "detail",
+        totals: { calls: 370, succeeded: 365, failed: 3, unfinished: 2 },
+        usage: [
+          { name: "shell", calls: 120, succeeded: 118, failed: 1, unfinished: 1, durationP50: 666 },
+          { name: "read", calls: 80, succeeded: 80, failed: 0, unfinished: 0, durationP50: 11 },
+          { name: "mcp__very_long_tool_name_here", calls: 60, succeeded: 59, failed: 0, unfinished: 1 },
+          { name: "write", calls: 50, succeeded: 48, failed: 2, unfinished: 0, durationP50: 12.5 },
+          { name: "edit", calls: 40, succeeded: 40, failed: 0, unfinished: 0, durationP50: 46 },
+          { name: "websearch", calls: 12, succeeded: 12, failed: 0, unfinished: 0, durationP50: 3129 },
+          { name: "question", calls: 7, succeeded: 7, failed: 0, unfinished: 0, durationP50: 46044 },
+          { name: "subagent", calls: 1, succeeded: 1, failed: 0, unfinished: 0, durationP50: 25 }
+        ]
       },
       activeDays: 7,
       streak: 3,

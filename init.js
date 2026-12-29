@@ -900,6 +900,139 @@ function buildModelsCard(models) {
   return card("models", "Models", fmtInt(sorted.length), rows);
 }
 
+function buildToolTimingCard(state) {
+  if (!state.data) return placeholderCard("tool-timing", "Tool Timing", state.error);
+  const st = state.data;
+  const tools = st.tools !== null && typeof st.tools === "object" ? st.tools : {};
+  const usage = Array.isArray(tools.usage) ? tools.usage : null;
+  if (!usage) {
+    const totals = tools.totals !== null && typeof tools.totals === "object" ? tools.totals : null;
+    const hasCalls = totals !== null && num(totals.calls) > 0;
+    return card("tool-timing", "Tool Timing", null, [
+      ui.text(hasCalls ? "No tool timing data." : "No tool calls yet.", {
+        key: "tool-timing-empty",
+        size: 12,
+        color: "text-weak",
+        wrap: true,
+      }),
+    ]);
+  }
+  const list = [];
+  for (let i = 0; i < usage.length; i++) {
+    const t = usage[i];
+    if (!t || typeof t !== "object") continue;
+    let p50 = null;
+    if (t.durationP50 !== undefined && t.durationP50 !== null && Number.isFinite(Number(t.durationP50))) {
+      p50 = Math.max(0, Number(t.durationP50));
+    }
+    list.push({
+      name: t.name ? String(t.name) : "unknown",
+      calls: num(t.calls),
+      succeeded: num(t.succeeded),
+      failed: num(t.failed),
+      unfinished: num(t.unfinished),
+      p50: p50,
+    });
+  }
+  if (list.length === 0) {
+    return card("tool-timing", "Tool Timing", null, [
+      ui.text("No tool calls yet.", { key: "tool-timing-empty", size: 12, color: "text-weak", wrap: true }),
+    ]);
+  }
+  list.sort(function (a, b) {
+    if (b.calls !== a.calls) return b.calls - a.calls;
+    return a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
+  });
+  let maxP50 = 1;
+  for (let i = 0; i < list.length; i++) {
+    if (list[i].p50 !== null && list[i].p50 > maxP50) maxP50 = list[i].p50;
+  }
+
+  const limit = 6;
+  const shown = list.slice(0, limit);
+  const rest = list.slice(limit);
+  const rows = [];
+  for (let i = 0; i < shown.length; i++) {
+    const t = shown[i];
+    const p50 = t.p50;
+    let meta = fmtInt(t.calls) + (t.calls === 1 ? " call" : " calls");
+    if (t.failed > 0) meta += " \u00b7 " + fmtInt(t.failed) + " failed";
+    else if (t.unfinished > 0) meta += " \u00b7 " + fmtInt(t.unfinished) + " running";
+    const detail =
+      fmtInt(t.calls) + " calls: " + fmtInt(t.succeeded) + " ok, " + fmtInt(t.failed) + " failed, " + fmtInt(t.unfinished) + " running. " +
+      (p50 !== null ? "Median " + fmtDuration(p50) + " (" + String(Math.round(p50 * 10) / 10) + " ms)." : "No completed calls yet.");
+    rows.push(ui.col({ key: "tool-" + i, w: "full", gap: 3, help: detail }, [
+      ui.row({ w: "full", align: "center", gap: 8, justify: "between" }, [
+        ui.text(t.name, {
+          size: 12,
+          color: "text-base",
+          mono: true,
+          grow: 1,
+          minW: 0,
+          noWrap: true,
+          truncate: true,
+          help: t.name,
+        }),
+        ui.text(p50 !== null ? fmtDuration(p50) : "\u2013", {
+          size: 12,
+          weight: "semibold",
+          color: "text-strong",
+          mono: true,
+          tabular: true,
+          noWrap: true,
+        }),
+      ]),
+      ui.row({ w: "full", align: "center", gap: 8 }, [
+        ui.progressBar({
+          value: p50 !== null ? p50 : 0,
+          max: maxP50,
+          height: 3,
+          tone: "accent",
+          grow: 1,
+          label: t.name + " median duration",
+        }),
+        ui.text(meta, {
+          size: 10,
+          color: "text-weaker",
+          tabular: true,
+          noWrap: true,
+        }),
+      ]),
+    ]));
+  }
+  if (rest.length > 0) {
+    let restCalls = 0;
+    let restFailed = 0;
+    let restRunning = 0;
+    for (let i = 0; i < rest.length; i++) {
+      restCalls += rest[i].calls;
+      restFailed += rest[i].failed;
+      restRunning += rest[i].unfinished;
+    }
+    let restMeta = fmtInt(restCalls) + (restCalls === 1 ? " call" : " calls");
+    if (restFailed > 0) restMeta += " \u00b7 " + fmtInt(restFailed) + " failed";
+    else if (restRunning > 0) restMeta += " \u00b7 " + fmtInt(restRunning) + " running";
+    rows.push(ui.row({ key: "tool-rest", w: "full", align: "center", gap: 8, justify: "between" }, [
+      ui.text("Other (" + fmtInt(rest.length) + (rest.length === 1 ? " tool)" : " tools)"), {
+        size: 11,
+        color: "text-weaker",
+        grow: 1,
+        minW: 0,
+        noWrap: true,
+        truncate: true,
+      }),
+      ui.text(restMeta, { size: 11, color: "text-weaker", tabular: true, noWrap: true }),
+    ]));
+  }
+  rows.push(ui.text("Median time per call, all sessions. Interactive tools like question include wait time.", {
+    key: "tool-timing-note",
+    size: 11,
+    color: "text-weaker",
+    wrap: true,
+  }));
+  return card("tool-timing", "Tool Timing", fmtInt(list.length), rows);
+}
+
 function readResource(res) {
   if (!res) return { data: null, error: null };
   if (res.json !== undefined && res.json !== null) {
@@ -944,7 +1077,7 @@ module.exports = plugin.defineWindow(function (ctx) {
       const encoded = Server.EncodeUri(sid);
       const sessionRes = Server.Resource("/api/session/" + encoded, baseVersion);
       const contextRes = Server.Resource("/api/experimental/session/" + encoded + "/context/usage?topItems=1", baseVersion);
-      const statsRes = Server.Resource("/api/experimental/session/stats", baseVersion);
+      const statsRes = Server.Resource("/api/experimental/session/stats?tools=detail", baseVersion);
 
       // Turn timing reads the message page, which carries full message content,
       // so refresh it once per turn completion (or on Refresh) rather than on
@@ -1016,6 +1149,7 @@ module.exports = plugin.defineWindow(function (ctx) {
           buildTimingCard(timingState, session),
           buildOverallCard(statsState),
           buildModelsCard(statsModels),
+          buildToolTimingCard(statsState),
         ]);
 
         return ui.col({ w: "full", h: "full", fill: "bg-base" }, [header, content]);
@@ -1042,7 +1176,7 @@ module.exports = plugin.defineWindow(function (ctx) {
     id: "toggle",
     title: "Usage: Toggle session usage panel",
     description: "Open the token, timing, cache, and context dashboard for the current session",
-    keywords: "usage tokens context cache cost stats dashboard timing latency ttft throughput",
+    keywords: "usage tokens context cache cost stats dashboard timing latency ttft throughput tools",
     group: "Usage",
     bind: "mod+alt+u",
     requiresSession: true,

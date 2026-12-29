@@ -236,7 +236,8 @@
     assert(hasText(lastInputStr), "last message input " + lastInputStr + " not found");
 
     // Stats checks.
-    var statsFixture = fixtures["/api/experimental/session/stats"].data;
+    var statsPath = "/api/experimental/session/stats?tools=detail";
+    var statsFixture = fixtures[statsPath].data;
     assert(hasText(statsFixture.sessions + ""), "stats sessions count missing");
     assert(hasText(statsFixture.prompts + ""), "stats prompts count missing");
     assert(hasText(statsFixture.steps + ""), "stats steps count missing");
@@ -244,6 +245,27 @@
     assert(hasText(statsFixture.streak + "d"), "stats streak missing");
     assert(uiCounts.progressBar >= 5, "expected several progress bars, got " + uiCounts.progressBar);
     assert(uiCounts.chart === 1, "expected one chart, got " + uiCounts.chart);
+    var statsCalls = resourceCalls.filter(function (c) { return c.path.indexOf("/api/experimental/session/stats") === 0; });
+    assert(statsCalls.length > 0 && statsCalls.every(function (c) { return c.path === statsPath; }), "stats resource must request tools=detail");
+
+    // Tool Timing checks (top 6 by calls, overflow row, failures/running notes, missing median).
+    assert(hasText("Tool Timing"), "missing Tool Timing card");
+    assert(hasBadge("8"), "tool count badge missing");
+    assert(hasText("666ms"), "tool median 666ms missing");
+    assert(hasText("11ms"), "tool median 11ms missing");
+    assert(hasText("13ms"), "fractional tool median 13ms missing");
+    assert(hasText("46ms"), "tool median 46ms missing");
+    assert(hasText("3.1s"), "tool median 3.1s missing");
+    assert(hasText("\u2013"), "missing tool median dash missing");
+    assert(hasText("120 calls \u00b7 1 failed"), "failed tool caption missing");
+    assert(hasText("50 calls \u00b7 2 failed"), "write failure caption missing");
+    assert(hasText("60 calls \u00b7 1 running"), "running tool caption missing");
+    assert(hasText("12 calls"), "calls caption missing");
+    assert(hasText("Other (2 tools)"), "tool overflow row missing");
+    assert(hasText("8 calls"), "tool overflow calls missing");
+    assert(!hasText("46.0s"), "overflow tool median should not be shown");
+    assert(!hasText("25ms"), "overflow tool median should not be shown");
+    assert(hasTextContaining("Median time per call"), "tool timing note missing");
 
     // Turn Timing checks (fixture: 2 timed steps + 1 failed step, bounded by idle markers).
     var timingPath = "/api/session/" + sid + "/message?order=desc&limit=100";
@@ -298,14 +320,15 @@
     window.__resourceMode = "loading";
     var loadingTree = captured.panel.render(mockView, { sessionId: sid, directory: "C:/tmp", active: true, placement: "side" });
     var loadingTexts = collectTexts(loadingTree);
-    assert(loadingTexts.filter(function (t) { return t === "Loading\u2026"; }).length >= 4, "loading placeholders missing");
+    assert(loadingTexts.filter(function (t) { return t === "Loading\u2026"; }).length >= 5, "loading placeholders missing");
     assert(loadingTexts.indexOf("Last Assistant Message") >= 0, "last message card missing in loading state");
     assert(loadingTexts.indexOf("Turn Timing") >= 0, "timing card missing in loading state");
+    assert(loadingTexts.indexOf("Tool Timing") >= 0, "tool timing card missing in loading state");
 
     window.__resourceMode = "error";
     var errorTree = captured.panel.render(mockView, { sessionId: sid, directory: "C:/tmp", active: true, placement: "side" });
     var errorTexts = collectTexts(errorTree);
-    assert(errorTexts.filter(function (t) { return t.indexOf("Could not load: synthetic failure") === 0; }).length >= 4, "error placeholders missing");
+    assert(errorTexts.filter(function (t) { return t.indexOf("Could not load: synthetic failure") === 0; }).length >= 5, "error placeholders missing");
     window.__resourceMode = "ready";
 
     function hasBadgeIn(node, label) {
@@ -362,6 +385,22 @@
     assert(truncatedTexts.indexOf("Step 1") >= 0, "truncated-turn step label missing");
     assert(truncatedTexts.indexOf("3.0s") >= 0, "truncated-turn wall time 3.0s missing");
     timingFixture.data = savedTimingData;
+
+    // Tool Timing empty and missing-detail states.
+    var statsTools = statsFixture.tools;
+    var savedUsage = statsTools.usage;
+    statsTools.usage = [];
+    var noToolsTree = captured.panel.render(mockView, { sessionId: sid, directory: "C:/tmp", active: true, placement: "side" });
+    assert(collectTexts(noToolsTree).indexOf("No tool calls yet.") >= 0, "no-tool-calls placeholder missing");
+    delete statsTools.usage;
+    statsTools.mode = "summary";
+    var noDetailTree = captured.panel.render(mockView, { sessionId: sid, directory: "C:/tmp", active: true, placement: "side" });
+    var noDetailTexts = collectTexts(noDetailTree);
+    assert(noDetailTexts.indexOf("No tool timing data.") >= 0, "missing-detail placeholder missing");
+    statsTools.mode = "detail";
+    statsTools.usage = savedUsage;
+    var restoredTree = captured.panel.render(mockView, { sessionId: sid, directory: "C:/tmp", active: true, placement: "side" });
+    assert(collectTexts(restoredTree).indexOf("666ms") >= 0, "tool timing did not restore after fixture reset");
 
     // Session with no last-step usage should show its placeholder.
     var noUsageSession = Object.assign({}, mockSession, { usage: undefined, usageMessageId: undefined });

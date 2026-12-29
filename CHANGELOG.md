@@ -2,6 +2,26 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.3.0] - 2026-12-29
+
+### Added
+
+- **Tool Timing** card after *Models*: top 6 tools by call count with the
+  server's median duration (`durationP50`), relative-duration bars, and call
+  counts, plus failure or running notes when present and an `Other (n tools)`
+  overflow row. Row tooltips break calls into ok / failed / running and show
+  the exact median in ms. Missing medians show `–`; empty and missing-detail
+  states are handled.
+
+### Changed
+
+- Stats request now uses `/api/experimental/session/stats?tools=detail`
+  (same endpoint, ~3.4 KB response) so per-tool call counts and medians ride
+  along with the existing totals; no new resource or refresh cadence.
+- Offline tests cover the tool timing card (ordering, overflow row, failures,
+  running tools, missing medians, empty/no-detail states) and assert the
+  `tools=detail` request. Fixture stats totals now match the per-tool rows.
+
 ## [0.2.0] - 2026-12-29
 
 ### Added

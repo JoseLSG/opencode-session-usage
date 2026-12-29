@@ -1,6 +1,6 @@
 # opencode-session-usage
 
-A local [OpenCode Desktop](https://opencode.ai) GUI plugin that adds a **Usage** side-panel tab showing where a session's context is going, how many tokens you have used, and how long the last turn took — current session, last assistant message, and all time.
+A local [OpenCode Desktop](https://opencode.ai) GUI plugin that adds a **Usage** side-panel tab showing where a session's context is going, how many tokens you have used, how long the last turn took, and which tools are slowest — current session, last assistant message, and all time.
 
 ## What it shows
 
@@ -13,6 +13,7 @@ A local [OpenCode Desktop](https://opencode.ai) GUI plugin that adds a **Usage**
 | **Turn Timing** | Last completed turn: total time, median TTFT, throughput, tool share, a model/tool split bar, and the last 6 completed steps with per-step TTFT, model/tool time, and tok/s. |
 | **All Sessions** | Sessions, prompts, steps, active days, streak, cache hit, all-time tokens, recent daily-steps bar chart, and tool success/failure totals. |
 | **Models** | Top 6 models by total tokens with share bars and step counts, plus `Other (n models)`. |
+| **Tool Timing** | Top 6 tools by call count with median duration (`durationP50`), relative-duration bars, call counts, and failure/running notes, plus `Other (n tools)`. |
 
 How the numbers are derived:
 
@@ -21,6 +22,7 @@ How the numbers are derived:
 - **Context %** = `estimatedTotal` / `window.limit`; measured usage and the auto-compact threshold come from the context-usage endpoint.
 - **Other (n)** in Context sources aggregates buckets after the top 7. **Other (n models)** aggregates models after the top 6, ranked by total tokens (`input + output + reasoning + cache read + cache write`), and sums their steps.
 - The daily steps chart shows the last 14 active days returned by the stats endpoint.
+- **Tool Timing** reads `tools.usage` from the stats endpoint with `?tools=detail`, sorted by call count (ties by name) and capped at the top 6; the overflow row sums the remaining tools' calls. Each row's median is the server's `durationP50` across all sessions, in ms, computed from completed tool calls (`time.completed − coalesce(time.ran, time.created)`). Interactive tools such as `question` include human wait time, and tools with no completed call show `–`. Bars are scaled to the slowest median shown; row tooltips break down calls into ok / failed / running and show the exact median in ms.
 
 How Turn Timing is derived (from the session's newest message page, `order=desc&limit=100`):
 
@@ -95,7 +97,7 @@ The plugin is read-only. It makes GET requests through OpenCode's resource cache
 
 - `/api/session/{id}` — session totals and model
 - `/api/experimental/session/{id}/context/usage?topItems=1` — context, cache, and source buckets
-- `/api/experimental/session/stats` — all-time stats, daily activity, and per-model usage
+- `/api/experimental/session/stats?tools=detail` — all-time stats, daily activity, per-model usage, and per-tool call counts and median durations
 - `/api/session/{id}/message?order=desc&limit=100` — newest 100 messages, used only for Turn Timing (timestamps and token counts)
 
 The **Last Assistant Message** card uses `Session.usage` already held in memory. The message page does contain message text and tool output, but the plugin never displays, stores, or forwards it; it reads only the turn structure, timestamps, and token counts. That request runs when the session opens, when a running turn finishes, and when you press **Refresh** — not on every streamed update.

@@ -221,6 +221,14 @@
     assert(hasText("Shell"), "Shell bucket not shown");
     assert(hasText("Code Mode"), "Code Mode bucket not shown");
     assert(hasText("Compaction"), "Compaction bucket not shown");
+    assert(hasText("Tools & catalog"), "Tools & catalog bucket not shown");
+    assert(hasText("Global AGENTS.md"), "Global AGENTS.md bucket not shown");
+    var wideLabels = allNodes.filter(function (n) {
+      return n.__ui === "text" && n.props && n.props.w === 116;
+    });
+    assert(wideLabels.some(function (n) { return n.text === "Tools & catalog"; }), "Tools & catalog label width not widened");
+    assert(wideLabels.some(function (n) { return n.text === "Global AGENTS.md"; }), "Global AGENTS.md label width not widened");
+    assert(wideLabels.some(function (n) { return String(n.text).indexOf("Other (") === 0; }), "Other source label width not widened");
 
     // Session fixture checks.
     var sessionFixture = fixtures["/api/session/" + sid].data;

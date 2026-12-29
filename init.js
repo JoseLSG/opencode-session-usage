@@ -2,6 +2,7 @@ const plugin = require("@opencode/plugin");
 const ui = require("@opencode/ui");
 
 const PANEL_ID = "main";
+const CONTEXT_LABEL_WIDTH = 116;
 const TIMING_PAGE_LIMIT = 100;
 const TIMING_RECENT_STEPS = 6;
 const TIMING_MAX_TOKENS_PER_SECOND = 3000;
@@ -323,7 +324,7 @@ function buildContextCard(ctxState) {
         ui.text(label, {
           size: 11,
           color: "text-weak",
-          w: 92,
+          w: CONTEXT_LABEL_WIDTH,
           noWrap: true,
           truncate: true,
           help: label,
@@ -352,7 +353,7 @@ function buildContextCard(ctxState) {
       let restTokens = 0;
       for (let i = 0; i < rest.length; i++) restTokens += num(rest[i] && rest[i].tokens);
       nodes.push(ui.row({ key: "source-rest", w: "full", align: "center", gap: 8 }, [
-        ui.text("Other (" + rest.length + ")", { size: 11, color: "text-weaker", w: 92, noWrap: true, truncate: true }),
+        ui.text("Other (" + rest.length + ")", { size: 11, color: "text-weaker", w: CONTEXT_LABEL_WIDTH, noWrap: true, truncate: true }),
         ui.progressBar({
           value: restTokens,
           max: maxBucket > 0 ? maxBucket : 1,

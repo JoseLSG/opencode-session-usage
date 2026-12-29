@@ -2,6 +2,16 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.3.1] - 2026-12-29
+
+### Changed
+
+- Context sources label column widened from 92px to 116px (including the
+  `Other (n)` row) so labels such as `Project AGENTS.md`, `Global AGENTS.md`,
+  `MCP instructions`, `Tools & catalog`, and `Tool definitions` no longer
+  clip; share bars are ~24px shorter and truncation with a tooltip remains as
+  a fallback.
+
 ## [0.3.0] - 2026-12-29
 
 ### Added

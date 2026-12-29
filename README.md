@@ -145,7 +145,6 @@ No real desktop or session screenshots are committed to this repo.
 
 ## Roadmap
 
-- Wider context-source labels if the panel width allows.
 - Optional timing histograms or per-model timing comparisons.
 
 ## Credits and license

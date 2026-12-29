@@ -6,6 +6,9 @@ All notable changes to this project are documented in this file.
 
 ### Documentation
 
+- Development instructions now cover Linux and macOS (`pwsh -NoProfile -File ...`)
+  alongside Windows PowerShell, and `scripts/install-local.ps1` defaults to the
+  platform-neutral `$HOME/.config/opencode/plugins` path.
 - Added a synthetic two-column **Usage** panel preview (`docs/preview.png`) to
   the README. It renders `init.js`'s real `ui.*` tree from the sanitized test
   fixtures via `scripts/render-preview.ps1` (headless Edge/Chrome); no real

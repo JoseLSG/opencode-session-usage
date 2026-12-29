@@ -4,7 +4,7 @@
 #>
 [CmdletBinding()]
 param(
-  [string]$PluginsDir = (Join-Path $env:USERPROFILE '.config\opencode\plugins')
+  [string]$PluginsDir = (Join-Path (Join-Path (Join-Path $HOME '.config') 'opencode') 'plugins')
 )
 
 $ErrorActionPreference = 'Stop'

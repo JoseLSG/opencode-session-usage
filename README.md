@@ -112,28 +112,50 @@ It declares no capabilities, makes no external network calls, writes no files, u
 
 ## Development
 
-The repo was developed from `S:\projects\opencode-session-usage` while the running Desktop app loads the plugin copy from `~/.config/opencode/plugins/session-usage/`.
+The repo lives in your checkout; the running Desktop app loads the plugin copy from `~/.config/opencode/plugins/session-usage/` (`%USERPROFILE%\.config\opencode\plugins\session-usage` on Windows). The plugin is plain JavaScript with no OS-specific code; the dev scripts are PowerShell and work with Windows PowerShell 5.1 on Windows or [PowerShell 7](https://aka.ms/powershell) (`pwsh`) on Windows, Linux, and macOS.
 
 Sync the working files into the plugins folder for a live test:
 
 ```powershell
+# Windows (Windows PowerShell or PowerShell 7)
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\install-local.ps1
 ```
 
-Then reload from **Settings → Extensions → Plugins** (or restart Desktop) and approve if prompted. For isolated Desktop development, `opencode-desktop --plugin-dir <folder>` runs a folder for one launch without approval prompts, `--plugin-hot` reloads on save, and `--plugin-index` prints every discovered plugin and its state.
+```bash
+# Linux / macOS (PowerShell 7)
+pwsh -NoProfile -File scripts/install-local.ps1
+```
+
+Pass `-PluginsDir <dir>` to install somewhere else. Then reload from **Settings → Extensions → Plugins** (or restart Desktop) and approve if prompted. For isolated Desktop development, `opencode-desktop --plugin-dir <folder>` runs a folder for one launch without approval prompts, `--plugin-hot` reloads on save, and `--plugin-index` prints every discovered plugin and its state.
 
 Run the offline test (mocked `@opencode/plugin` and `@opencode/ui`, sanitized API fixtures, headless Edge/Chrome):
 
 ```powershell
+# Windows
 powershell -NoProfile -ExecutionPolicy Bypass -File test\run.ps1
 # or point at a specific Chromium browser
 powershell -NoProfile -ExecutionPolicy Bypass -File test\run.ps1 -Browser "C:\Program Files\Google\Chrome\Application\chrome.exe"
 ```
 
+```bash
+# Linux / macOS (PowerShell 7)
+pwsh -NoProfile -File test/run.ps1
+# or point at a specific Chromium browser
+pwsh -NoProfile -File test/run.ps1 -Browser /usr/bin/google-chrome
+```
+
+Both scripts auto-detect a Chromium browser (Edge/Chrome on Windows, `/usr/bin/microsoft-edge`, `/usr/bin/google-chrome`, or the standard Chrome/Edge app bundles on Linux/macOS); pass `-Browser` only for a non-standard install. On Linux, Chromium packages are usually at `/usr/bin/chromium` or `/usr/bin/chromium-browser`; pass that path to `-Browser`.
+
 Regenerate the synthetic README preview (`docs/preview.png`) with the same browser discovery:
 
 ```powershell
+# Windows
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\render-preview.ps1
+```
+
+```bash
+# Linux / macOS (PowerShell 7)
+pwsh -NoProfile -File scripts/render-preview.ps1
 ```
 
 It loads `test/preview.html`, runs `init.js` against the sanitized fixtures, turns the real `ui.*` node tree into HTML, balances the cards across two 400px columns, and screenshots the composite at 2x via headless Edge/Chrome.

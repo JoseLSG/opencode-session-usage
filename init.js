@@ -604,6 +604,128 @@ function rawStepOptionLabel(step, number, total) {
   return label;
 }
 
+function clampRequestIndex(index, total) {
+  if (total <= 0) return 0;
+  const value = Math.round(num(index));
+  if (value < 0) return 0;
+  if (value >= total) return total - 1;
+  return value;
+}
+
+// Tracks the selected part of the active request context: defaults to the
+// newest (last) wire part; switching sessions or requests resets selection,
+// the expanded view, and the on-demand prompt text toggle.
+function rawRequestIndex(sid, data, view) {
+  const parts = data && Array.isArray(data.parts) ? data.parts : [];
+  const last = parts.length > 0 ? parts[parts.length - 1] : null;
+  const lastRef = last && last.ref && typeof last.ref === "object" ? last.ref : {};
+  const signature = [
+    String(sid),
+    String(data && data.throughSeq !== undefined && data.throughSeq !== null ? data.throughSeq : ""),
+    String(parts.length),
+    String(lastRef.messageID || ""),
+    String(lastRef.partID || ""),
+  ].join("|");
+  if (signature !== view.signature) {
+    view.signature = signature;
+    view.index = parts.length > 0 ? parts.length - 1 : 0;
+    view.expanded = false;
+    view.promptText = false;
+  }
+  view.index = clampRequestIndex(view.index, parts.length);
+  return view.index;
+}
+
+function rawRequestOptionLabel(part) {
+  const p = part || {};
+  const slot = String(p.slot || "part");
+  const tag = slot === "messages" && p.role ? String(p.role) : slot;
+  let label = "#" + fmtInt(p.index !== undefined && p.index !== null ? p.index : 0) + " \u00b7 " + tag;
+  const title = p.title ? String(p.title) : p.wire ? String(p.wire) : "";
+  if (title) label += " \u00b7 " + title;
+  if (p.tokens !== undefined && p.tokens !== null) label += " \u00b7 " + fmtInt(p.tokens) + " tok";
+  return label;
+}
+
+function rawRequestMeta(part) {
+  const p = part || {};
+  const bits = [];
+  if (p.wire) bits.push(String(p.wire));
+  if (p.role && p.role !== p.wire && p.role !== p.slot) bits.push(String(p.role));
+  if (p.category) bits.push(String(p.category));
+  bits.push(fmtInt(p.chars) + "\u00a0chars");
+  bits.push(fmtInt(p.tokens) + "\u00a0tok");
+  if (p.offsetTokens !== undefined && p.offsetTokens !== null) bits.push("offset\u00a0" + fmtInt(p.offsetTokens));
+  if (p.meta) bits.push(String(p.meta));
+  return "#" + fmtInt(p.index !== undefined && p.index !== null ? p.index : 0) + " \u00b7 " + bits.join(" \u00b7 ");
+}
+
+// Resolves the selected raw request part into the JSON shown in the card:
+// system/tools parts use verbatim prompt text when loaded on demand, and
+// message parts resolve their message/part body from the message page.
+function resolveRawRequestPart(part, promptParts, promptEnabled, promptState, messages) {
+  const p = part || {};
+  const slot = String(p.slot || "");
+  if (slot === "system" || slot === "tools") {
+    if (!promptEnabled) {
+      return { payload: p, note: "Prompt text not loaded. Press Show prompt text to load the verbatim system prompt and tool definitions." };
+    }
+    if (promptState && promptState.error) {
+      return { payload: p, note: "Could not load prompt text: " + String(promptState.error) };
+    }
+    if (!Array.isArray(promptParts)) {
+      return { payload: p, note: "Loading prompt text\u2026" };
+    }
+    let match = null;
+    for (let i = 0; i < promptParts.length; i++) {
+      const candidate = promptParts[i];
+      if (candidate && candidate.index === p.index) {
+        match = candidate;
+        break;
+      }
+    }
+    if (!match && promptParts[p.index]) match = promptParts[p.index];
+    if (!match) return { payload: p, note: "Prompt text was not returned for this part." };
+    return { payload: match, note: match.text !== undefined ? null : "Prompt text was not returned for this part." };
+  }
+  if (slot === "messages") {
+    const ref = p.ref && typeof p.ref === "object" ? p.ref : {};
+    const list = Array.isArray(messages) ? messages : [];
+    if (!ref.messageID) {
+      return { payload: p, note: "This message part has no message reference; body not loaded." };
+    }
+    let message = null;
+    for (let i = 0; i < list.length; i++) {
+      if (list[i] && list[i].id === ref.messageID) {
+        message = list[i];
+        break;
+      }
+    }
+    if (!message) {
+      return { payload: p, note: "Message " + String(ref.messageID) + " is not in the newest " + fmtInt(TIMING_PAGE_LIMIT) + " messages; body not loaded." };
+    }
+    if (ref.kind === "part") {
+      const content = Array.isArray(message.content) ? message.content : [];
+      let resolved = null;
+      if (ref.partID) {
+        for (let i = 0; i < content.length; i++) {
+          if (content[i] && content[i].id === ref.partID) {
+            resolved = content[i];
+            break;
+          }
+        }
+      } else if (ref.index !== undefined && ref.index !== null) {
+        const at = Math.round(num(ref.index));
+        if (at >= 0 && at < content.length) resolved = content[at];
+      }
+      if (resolved) return { payload: resolved, note: null };
+      return { payload: message, note: "Part not found in message " + String(ref.messageID) + "; showing the whole message." };
+    }
+    return { payload: message, note: null };
+  }
+  return { payload: p, note: null };
+}
+
 function analyzeTurn(messages) {
   if (!Array.isArray(messages)) return null;
   const turn = selectTurn(messages);
@@ -947,6 +1069,163 @@ function buildRawResponsesCard(state, session, offset, showFull, actions) {
   ));
 
   return card("raw", "Raw responses", fmtInt(total) + (total === 1 ? " step" : " steps"), nodes);
+}
+
+function buildRawRequestCard(state, promptState, promptEnabled, messages, session, index, expanded, actions) {
+  if (!state || state.data === null || state.data === undefined) {
+    if (state && state.error) return placeholderCard("raw-request", "Raw request", state.error);
+    return placeholderCard("raw-request", "Raw request", null);
+  }
+  const data = state.data;
+  const parts = data && Array.isArray(data.parts) ? data.parts : [];
+  const busy = Boolean(session && session.busy);
+  if (parts.length === 0) {
+    return card("raw-request", "Raw request", null, [
+      ui.text(busy ? "Waiting for the first request context." : "No request context yet.", {
+        key: "raw-request-empty",
+        size: 12,
+        color: "text-weak",
+        wrap: true,
+      }),
+    ]);
+  }
+
+  const total = parts.length;
+  const at = clampRequestIndex(index, total);
+  const part = parts[at] || {};
+  const promptParts = promptState && Array.isArray(promptState.data && promptState.data.parts) ? promptState.data.parts : null;
+  const resolved = resolveRawRequestPart(part, promptParts, Boolean(promptEnabled), promptState, messages);
+  const json = formatRawResponseJson(resolved.payload, Boolean(expanded));
+  const nodes = [];
+  const options = [];
+  for (let i = 0; i < total; i++) {
+    options.push({
+      value: String(i),
+      label: rawRequestOptionLabel(parts[i]),
+    });
+  }
+
+  const toolbar = [
+    ui.select({
+      key: "raw-request-select",
+      grow: 1,
+      minW: 0,
+      value: String(at),
+      options: options,
+      onChange: actions && actions.select ? actions.select : undefined,
+    }),
+  ];
+  if (json.total > RAW_RESPONSE_MAX_CHARS) {
+    toolbar.push(ui.button({
+      key: "raw-request-toggle-full",
+      text: expanded ? "Show less" : "Show full",
+      size: "small",
+      variant: "ghost",
+      onPress: actions && actions.toggleFull ? actions.toggleFull : undefined,
+    }));
+  }
+  toolbar.push(ui.button({
+    key: "raw-request-copy",
+    text: "Copy JSON",
+    size: "small",
+    variant: "ghost",
+    onPress: function () {
+      if (actions && actions.copy) {
+        actions.copy(json.raw, "Part #" + fmtInt(part.index !== undefined && part.index !== null ? part.index : at) + " \u00b7 " + fmtInt(json.total) + " chars");
+      }
+    },
+  }));
+  nodes.push(ui.row({ key: "raw-request-toolbar", w: "full", align: "center", gap: 8, justify: "between" }, toolbar));
+
+  const model = modelLabel(data.model);
+  nodes.push(ui.text(model, {
+    key: "raw-request-model",
+    size: 11,
+    color: "text-weaker",
+    noWrap: true,
+    truncate: true,
+    help: model,
+  }));
+  const summary = [
+    "through seq " + fmtInt(data.throughSeq),
+    String(data.source || "estimated"),
+    "prompt " + fmtInt(data.measuredPrompt) + " tok",
+  ].join(" \u00b7 ");
+  nodes.push(ui.text(summary, {
+    key: "raw-request-summary",
+    size: 11,
+    color: "text-weaker",
+    noWrap: true,
+    truncate: true,
+    help: summary,
+  }));
+
+  const meta = rawRequestMeta(part);
+  const metaRow = [
+    ui.text(meta, {
+      key: "raw-request-meta",
+      size: 10,
+      color: "text-weaker",
+      mono: true,
+      tabular: true,
+      grow: 1,
+      minW: 0,
+      wrap: true,
+      help: meta,
+    }),
+  ];
+  if (part.slot === "system" || part.slot === "tools") {
+    metaRow.push(ui.button({
+      key: "raw-request-prompt",
+      text: promptEnabled ? "Hide prompt text" : "Show prompt text",
+      size: "small",
+      variant: "ghost",
+      onPress: actions && actions.togglePrompt ? actions.togglePrompt : undefined,
+    }));
+  }
+  nodes.push(ui.row({ key: "raw-request-meta-row", w: "full", align: "center", gap: 8, justify: "between" }, metaRow));
+
+  nodes.push(ui.code({
+    key: "raw-request-json",
+    w: "full",
+    content: json.text,
+    language: "json",
+    wrap: true,
+    maxLines: RAW_RESPONSE_MAX_LINES,
+  }));
+
+  if (resolved.note) {
+    nodes.push(ui.text(resolved.note, { key: "raw-request-note", size: 11, color: "text-weaker", wrap: true }));
+  }
+  if (json.truncated) {
+    const hidden = Math.max(0, json.total - json.shown);
+    nodes.push(ui.text(
+      expanded
+        ? "Showing first " + fmtInt(json.shown) + " of " + fmtInt(json.total) + " chars (" + fmtInt(hidden) + " hidden at the " + fmtInt(RAW_RESPONSE_FULL_MAX_CHARS) + "-char display limit; Copy JSON for the complete part)."
+        : "Showing first " + fmtInt(json.shown) + " of " + fmtInt(json.total) + " chars (" + fmtInt(hidden) + " hidden; JSON truncated).",
+      { key: "raw-request-truncated", size: 11, color: "text-weaker", wrap: true }
+    ));
+  } else if (expanded) {
+    nodes.push(ui.text("Showing full JSON (" + fmtInt(json.total) + " chars).", {
+      key: "raw-request-full",
+      size: 11,
+      color: "text-weaker",
+      wrap: true,
+    }));
+  }
+  if (busy) {
+    nodes.push(ui.text(
+      "Turn in progress \u2014 request context updates when it finishes (or press Refresh).",
+      { key: "raw-request-busy", size: 11, color: "text-weaker", wrap: true }
+    ));
+  }
+
+  nodes.push(ui.text(
+    "From OpenCode's experimental context/raw endpoint: wire-ordered system prompt slices, tool definitions, and active-epoch messages; provider-specific request bytes and headers are not exposed. Shown locally only; prompt text loads on demand and message bodies resolve from the newest " + fmtInt(TIMING_PAGE_LIMIT) + " messages. Up to " + fmtInt(RAW_RESPONSE_MAX_CHARS) + " chars by default (Show full up to " + fmtInt(RAW_RESPONSE_FULL_MAX_CHARS) + "); Copy JSON copies the complete selected part.",
+    { key: "raw-request-footnote", size: 10, color: "text-weaker", wrap: true }
+  ));
+
+  return card("raw-request", "Raw request", fmtInt(total) + (total === 1 ? " part" : " parts"), nodes);
 }
 
 function buildOverallCard(state) {
@@ -1462,6 +1741,13 @@ module.exports = plugin.defineWindow(function (ctx) {
   const changed = ctx.CreateSignal();
   let refreshTick = 0;
   const rawView = { signature: "", offset: 0, full: false };
+  const requestView = { signature: "", index: 0, expanded: false, promptText: false };
+
+  function copyJson(text, label) {
+    if (typeof text !== "string") return;
+    if (System && typeof System.CopyText === "function") System.CopyText(text);
+    if (Toast && typeof Toast.Success === "function") Toast.Success("Copied JSON", label || "");
+  }
 
   Sessions.Changed.Connect(function () {
     changed.Fire();
@@ -1511,11 +1797,19 @@ module.exports = plugin.defineWindow(function (ctx) {
         "/api/session/" + encoded + "/message?order=desc&limit=" + String(TIMING_PAGE_LIMIT),
         timingVersion
       );
+      const rawRequestRes = Server.Resource("/api/experimental/session/" + encoded + "/context/raw", timingVersion);
 
       const sessionState = readResource(sessionRes);
       const contextState = readResource(contextRes);
       const statsState = readResource(statsRes);
       const timingState = readResource(timingRes);
+      const rawRequestState = readResource(rawRequestRes);
+      const rawRequestAt = rawRequestIndex(sid, rawRequestState.data, requestView);
+      const rawRequestPromptOn = Boolean(requestView.promptText);
+      const rawRequestPromptRes = rawRequestPromptOn
+        ? Server.Resource("/api/experimental/session/" + encoded + "/context/raw?includePrompt=true", timingVersion)
+        : null;
+      const rawRequestPromptState = rawRequestPromptRes ? readResource(rawRequestPromptRes) : null;
       const rawOffset = rawResponseOffset(sid, timingState.data, rawView);
       const rawFull = Boolean(rawView.full);
       const rawActions = {
@@ -1532,11 +1826,28 @@ module.exports = plugin.defineWindow(function (ctx) {
           rawView.full = !rawView.full;
           changed.Fire();
         },
-        copy: function (text, label) {
-          if (typeof text !== "string") return;
-          if (System && typeof System.CopyText === "function") System.CopyText(text);
-          if (Toast && typeof Toast.Success === "function") Toast.Success("Copied JSON", label || "");
+        copy: copyJson,
+      };
+      const rawRequestExpanded = Boolean(requestView.expanded);
+      const rawRequestActions = {
+        select: function (ev) {
+          const value = ev && ev.value !== undefined && ev.value !== null ? String(ev.value) : "";
+          const next = parseInt(value, 10);
+          if (Number.isFinite(next)) {
+            if (next !== requestView.index) requestView.expanded = false;
+            requestView.index = next;
+            changed.Fire();
+          }
         },
+        toggleFull: function () {
+          requestView.expanded = !requestView.expanded;
+          changed.Fire();
+        },
+        togglePrompt: function () {
+          requestView.promptText = !requestView.promptText;
+          changed.Fire();
+        },
+        copy: copyJson,
       };
 
       const memoVersion = [
@@ -1556,6 +1867,11 @@ module.exports = plugin.defineWindow(function (ctx) {
         String(callsState.generation),
         String(rawOffset),
         rawFull ? "full" : "capped",
+        String(rawRequestRes && rawRequestRes.generation !== undefined ? rawRequestRes.generation : -1),
+        String(rawRequestPromptRes && rawRequestPromptRes.generation !== undefined ? rawRequestPromptRes.generation : -1),
+        String(rawRequestAt),
+        rawRequestExpanded ? "full" : "capped",
+        rawRequestPromptOn ? "prompt" : "index",
       ].join("|");
 
       return view.Memo("session-usage-panel", memoVersion, function () {
@@ -1589,6 +1905,7 @@ module.exports = plugin.defineWindow(function (ctx) {
           buildLastMessageCard(session),
           buildTimingCard(timingState, session),
           buildRawResponsesCard(timingState, session, rawOffset, rawFull, rawActions),
+          buildRawRequestCard(rawRequestState, rawRequestPromptState, rawRequestPromptOn, timingState.data, session, rawRequestAt, rawRequestExpanded, rawRequestActions),
           buildOverallCard(statsState),
           buildModelCallsCard(statsState, callsState),
           buildToolTimingCard(statsState),

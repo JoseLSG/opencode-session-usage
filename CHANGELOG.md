@@ -2,6 +2,54 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.6.0] - 2026-12-30
+
+### Added
+
+- **Raw request** card: the active request context from OpenCode's
+  experimental `GET /api/experimental/session/{id}/context/raw` endpoint,
+  fetched on the same turn-completion cadence as Turn Timing. It lists the
+  wire-ordered system prompt slices, tool definitions, and active-epoch
+  messages in a part dropdown, newest part selected by default.
+  - Dropdown labels include the index, role/slot, title, and token estimate,
+    e.g. `#0 · system · Base harness prompt · 452 tok` or
+    `#205 · assistant · … · 233 tok`; message parts show their role so user
+    prompts (`user`) are easy to distinguish from assistant output.
+  - Selecting a part shows its request-relative metadata (wire reference,
+    role, category, characters, tokens, offset) in a wrapping row with the
+    full string in a tooltip, followed by the part JSON in a scrollable,
+    selectable `ui.code` block. The model label and
+    `through seq · source · prompt tokens` summary sit above it.
+  - Message parts resolve their body from the newest 100 messages already
+    fetched for Turn Timing (whole message by `messageID`, or part by
+    `partID`/index); missing bodies show a note. System and tools parts show
+    metadata only until **Show prompt text** loads verbatim prompt/tool text
+    from `context/raw?includePrompt=true`; **Hide prompt text** stops that
+    extra request.
+  - Reuses the Raw responses limits: 24,000 characters by default,
+    **Show full** up to a 500,000-character display ceiling, and **Copy JSON**
+    for the complete selected part with a local toast.
+  - Resets selection, expansion, and prompt-text loading when the session or
+    request signature changes; notes when a turn is still in progress; shows
+    empty, loading, and error states. A footer notes that the endpoint is
+    experimental and that provider-specific request bytes and headers are not
+    exposed.
+- Offline tests cover the Raw request card, default newest part, role labels,
+  wrapping metadata, part selection, on-demand `includePrompt=true` loading,
+  message resolution by message/part/index, truncation/copy reuse, request
+  signature resets, busy/empty/loading/error states, and busy/refresh resource
+  versions.
+- `scripts/dev-desktop.ps1` (Windows) launches Desktop with `--plugin-hot
+  --plugin-dir <checkout>` for hot-reload development without copying or
+  approval prompts.
+
+### Changed
+
+- Panel, package, and manifest descriptions mention active request context;
+  README derivation and privacy sections document `context/raw`, on-demand
+  prompt text, and message resolution. Refreshed the real Desktop preview
+  capture to include the Raw request card.
+
 ## [0.5.0] - 2026-12-30
 
 ### Added

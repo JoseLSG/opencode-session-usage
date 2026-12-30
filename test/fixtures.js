@@ -142,6 +142,48 @@ window.__fixtures = {
     ],
     cursor: {},
   },
+  // Raw request context index (experimental context/raw). The plain call omits
+  // prompt text; the includePrompt=true call returns the same parts with
+  // verbatim system/tool text. Message parts stay lazy and resolve from the
+  // timing message page.
+  "/api/experimental/session/ses_test0000000000000000000/context/raw": {
+    data: (function () {
+      var model = { id: "deepseek-v4.1-flash-free", providerID: "opencode", variant: "default" };
+      return {
+        sessionID: "ses_test0000000000000000000",
+        throughSeq: 42,
+        source: "live",
+        model: model,
+        measuredPrompt: 156137,
+        parts: [
+          { index: 0, slot: "system", wire: "system", role: "system", category: "base", title: "Base prompt", chars: 4200, tokens: 1250, offsetTokens: 0 },
+          { index: 1, slot: "tools", wire: "tools", role: "system", category: "tools", title: "Tool definitions", chars: 24100, tokens: 6021, offsetTokens: 1250 },
+          { index: 2, slot: "messages", wire: "user", role: "user", category: "chat", title: "User prompt", chars: 2890, tokens: 722, offsetTokens: 7271, ref: { messageID: "msg_user_latest", kind: "message" } },
+          { index: 3, slot: "messages", wire: "assistant", role: "assistant", category: "shell", title: "shell result", chars: 3400, tokens: 850, offsetTokens: 7993, ref: { messageID: "msg_step_tools", partID: "tool_test_1", kind: "part" } },
+          { index: 4, slot: "messages", wire: "assistant", role: "assistant", category: "chat", title: "Assistant reply", chars: 1200, tokens: 300, offsetTokens: 8843, ref: { messageID: "msg_step_final", index: 0, kind: "part" } },
+        ],
+      };
+    })(),
+  },
+  "/api/experimental/session/ses_test0000000000000000000/context/raw?includePrompt=true": {
+    data: (function () {
+      var model = { id: "deepseek-v4.1-flash-free", providerID: "opencode", variant: "default" };
+      return {
+        sessionID: "ses_test0000000000000000000",
+        throughSeq: 42,
+        source: "live",
+        model: model,
+        measuredPrompt: 156137,
+        parts: [
+          { index: 0, slot: "system", wire: "system", role: "system", category: "base", title: "Base prompt", chars: 4200, tokens: 1250, offsetTokens: 0, text: "You are OpenCode, the coding agent." },
+          { index: 1, slot: "tools", wire: "tools", role: "system", category: "tools", title: "Tool definitions", chars: 24100, tokens: 6021, offsetTokens: 1250, text: "{\"tools\":[{\"name\":\"shell\"}]}" },
+          { index: 2, slot: "messages", wire: "user", role: "user", category: "chat", title: "User prompt", chars: 2890, tokens: 722, offsetTokens: 7271, ref: { messageID: "msg_user_latest", kind: "message" } },
+          { index: 3, slot: "messages", wire: "assistant", role: "assistant", category: "shell", title: "shell result", chars: 3400, tokens: 850, offsetTokens: 7993, ref: { messageID: "msg_step_tools", partID: "tool_test_1", kind: "part" } },
+          { index: 4, slot: "messages", wire: "assistant", role: "assistant", category: "chat", title: "Assistant reply", chars: 1200, tokens: 300, offsetTokens: 8843, ref: { messageID: "msg_step_final", index: 0, kind: "part" } },
+        ],
+      };
+    })(),
+  },
   "/api/experimental/session/stats?tools=detail": {
     data: {
       sessions: 17,

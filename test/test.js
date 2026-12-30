@@ -16,6 +16,8 @@
     var sid = "ses_test0000000000000000000";
     var fixtures = window.__fixtures || {};
     var resourceCalls = [];
+    var copiedTexts = [];
+    var toasts = [];
     var sessionsChanged = { connect: 0, cb: null };
     var routedChanged = { connect: 0, cb: null };
 
@@ -89,6 +91,16 @@
         OpenPanel: function (panelId, options) {
           window.__openedPanel = panelId;
           window.__openOptions = options;
+        },
+      },
+      System: {
+        CopyText: function (text) {
+          copiedTexts.push(String(text));
+        },
+      },
+      Toast: {
+        Success: function (title, description) {
+          toasts.push({ title: title, description: description });
         },
       },
     };
@@ -321,6 +333,84 @@
     assert(timingCalls.length === 1 && timingCalls[0].items === false, "timing resource must use the decoded json body, not items=true");
     assert(timingCalls[0].version === sid + ":idle:msg_test0000000000000000000::0", "timing version not keyed to idle + usageMessageId + tick, got " + (timingCalls[0] && timingCalls[0].version));
 
+    // Raw responses: reuses the timing message page (no extra request), defaults
+    // to the latest step, pretty-prints the exact assistant message JSON, and
+    // selects any step of the last closed turn from a dropdown.
+    function collectTexts(node) {
+      var out = [];
+      (function w(n) { if (!n) return; if (n.__ui === "text") out.push(String(n.text)); if (n.children) n.children.forEach(w); })(node);
+      return out;
+    }
+    function collectUi(node, kind, out) {
+      out = out || [];
+      if (!node) return out;
+      if (node.__ui === kind) out.push(node);
+      if (node.children) node.children.forEach(function (c) { collectUi(c, kind, out); });
+      return out;
+    }
+    function findButtonIn(node, label) {
+      var matches = collectUi(node, "button", []).filter(function (n) { return n.props && n.props.text === label; });
+      return matches.length > 0 ? matches[0] : null;
+    }
+    function findSelectIn(node) {
+      var matches = collectUi(node, "select", []);
+      return matches.length > 0 ? matches[0] : null;
+    }
+    assert(hasText("Raw responses"), "missing Raw responses card");
+    assert(hasBadge("3 steps"), "raw responses step-count badge missing");
+    var rawSelect = findSelectIn(tree);
+    assert(rawSelect && rawSelect.props.value === "0", "raw responses default step should be the latest (offset 0)");
+    assert(rawSelect && rawSelect.props.options && rawSelect.props.options.length === 3, "raw responses select should list all 3 steps");
+    assert(rawSelect && rawSelect.props.options[0].label === "Step 3 (latest) \u00b7 stop", "raw select latest option label missing: " + (rawSelect && rawSelect.props.options[0].label));
+    assert(rawSelect && rawSelect.props.options[1].label === "Step 2 \u00b7 failed", "raw select failed-step option label missing: " + (rawSelect && rawSelect.props.options[1].label));
+    assert(rawSelect && rawSelect.props.options[2].label === "Step 1 \u00b7 tool-calls \u00b7 2 tools", "raw select tool-step option label missing: " + (rawSelect && rawSelect.props.options[2].label));
+    assert(!findButtonIn(tree, "Newer") && !findButtonIn(tree, "Older"), "Newer/Older buttons should be replaced by the step dropdown");
+    var rawToolbar = collectUi(tree, "row", []).filter(function (n) { return n.props && n.props.key === "raw-toolbar"; })[0];
+    var rawToolbarSelect = rawToolbar ? findSelectIn(rawToolbar) : null;
+    assert(rawToolbarSelect && rawToolbarSelect.props.value === "0" && rawToolbarSelect.props.grow === 1 && rawToolbarSelect.props.minW === 0, "step selector should share the raw toolbar and grow into it");
+    var rawToolbarButtons = rawToolbar ? collectUi(rawToolbar, "button", []) : [];
+    assert(rawToolbarButtons.length === 1 && rawToolbarButtons[0].props.text === "Copy JSON", "Copy JSON should share the step selector row");
+    assert(rawToolbar && collectTexts(rawToolbar).length === 0, "raw toolbar should hold the selector and buttons only");
+    assert(collectTexts(tree).indexOf("opencode/deepseek-v4.1-flash-free") >= 0, "model label missing below the raw toolbar");
+    assert(!collectUi(tree, "row", []).some(function (n) { return n.props && n.props.key === "raw-actions"; }), "raw actions should no longer take a separate row");
+    var rawCodes = allNodes.filter(function (n) { return n.__ui === "code"; });
+    assert(rawCodes.length === 1, "expected one raw JSON code block, got " + rawCodes.length);
+    var rawCode = rawCodes[0];
+    assert(rawCode.props && rawCode.props.language === "json", "raw JSON code language should be json");
+    assert(rawCode.props && rawCode.props.wrap === true, "raw JSON code should wrap");
+    assert(rawCode.props && rawCode.props.maxLines === 18, "raw JSON code line cap should be 18");
+    assert(rawCode.props && rawCode.props.content.indexOf('"id": "msg_step_final"') >= 0, "raw JSON should show newest assistant step id");
+    assert(rawCode.props && rawCode.props.content.indexOf('"text": "Done."') >= 0, "raw JSON should include final text");
+    assert(rawCode.props && rawCode.props.content.indexOf('"finish": "stop"') >= 0, "raw JSON should include finish metadata");
+    assert(rawCode.props && rawCode.props.content.indexOf('"tokens"') >= 0, "raw JSON should include token metadata");
+    var rawBefore = fireCount;
+    rawSelect.props.onChange({ value: "1" });
+    assert(fireCount === rawBefore + 1, "raw step select did not fire signal");
+    var rawOlderTree = captured.panel.render(mockView, { sessionId: sid, directory: "C:/tmp", active: true, placement: "side" });
+    var rawOlderSelect = findSelectIn(rawOlderTree);
+    assert(rawOlderSelect && rawOlderSelect.props.value === "1", "step dropdown did not select the failed middle step");
+    assert(findButtonIn(rawOlderTree, "Refresh") && findButtonIn(rawOlderTree, "Copy JSON") && !findButtonIn(rawOlderTree, "Show full") && collectUi(rawOlderTree, "button", []).length === 2, "short raw step should show only Copy JSON beside Refresh");
+    var rawOlderCode = collectUi(rawOlderTree, "code", [])[0];
+    assert(rawOlderCode && rawOlderCode.props.content.indexOf('"id": "msg_step_failed"') >= 0, "raw JSON should show failed step id");
+    assert(rawOlderCode && rawOlderCode.props.content.indexOf('"message": "Rate limited"') >= 0, "raw JSON should include error message");
+    assert(rawOlderCode && rawOlderCode.props.content.indexOf('"status": 429') >= 0, "raw JSON should include error status");
+    assert(memoKeys[memoKeys.length - 1].version !== memoKeys[0].version, "raw step change should update memo version");
+    rawOlderSelect.props.onChange({ value: "2" });
+    var rawOldestTree = captured.panel.render(mockView, { sessionId: sid, directory: "C:/tmp", active: true, placement: "side" });
+    var rawOldestSelect = findSelectIn(rawOldestTree);
+    assert(rawOldestSelect && rawOldestSelect.props.value === "2", "step dropdown did not select the oldest step");
+    var rawOldestCode = collectUi(rawOldestTree, "code", [])[0];
+    assert(rawOldestCode && rawOldestCode.props.content.indexOf('"id": "msg_step_tools"') >= 0, "raw JSON should show oldest step id");
+    assert(rawOldestCode && rawOldestCode.props.content.indexOf('"name": "shell"') >= 0, "raw JSON should include tool call name");
+    assert(rawOldestCode && rawOldestCode.props.content.indexOf('"type": "reasoning"') >= 0, "raw JSON should include reasoning part");
+    rawOldestSelect.props.onChange({ value: "0" });
+    var rawRestoredTree = captured.panel.render(mockView, { sessionId: sid, directory: "C:/tmp", active: true, placement: "side" });
+    var rawRestoredSelect = findSelectIn(rawRestoredTree);
+    assert(rawRestoredSelect && rawRestoredSelect.props.value === "0", "step dropdown did not return to the latest step");
+    assert(collectUi(rawRestoredTree, "code", [])[0].props.content.indexOf('"id": "msg_step_final"') >= 0, "raw JSON did not return to the latest step after dropdown selection");
+    var rawMessagePaths = resourceCalls.filter(function (c) { return c.path.indexOf("/message") >= 0; }).map(function (c) { return c.path; });
+    assert(rawMessagePaths.every(function (p) { return p === timingPath || p === callsPath || p === callsOlderPath; }), "raw responses should reuse the timing resource without another message endpoint: " + rawMessagePaths.join(", "));
+
     // Refresh button should bump tick and fire signal; resource paths should include new version.
     var refreshBtn = allNodes.filter(function (n) { return n.__ui === "button" && n.props && n.props.text === "Refresh"; })[0];
     assert(refreshBtn && typeof refreshBtn.props.onPress === "function", "refresh button handler missing");
@@ -347,23 +437,20 @@
     assert(emptyTexts.indexOf("No session selected.") >= 0, "missing session empty state");
 
     // Loading and error states should render placeholder cards, not throw.
-    function collectTexts(node) {
-      var out = [];
-      (function w(n) { if (!n) return; if (n.__ui === "text") out.push(String(n.text)); if (n.children) n.children.forEach(w); })(node);
-      return out;
-    }
     window.__resourceMode = "loading";
     var loadingTree = captured.panel.render(mockView, { sessionId: sid, directory: "C:/tmp", active: true, placement: "side" });
     var loadingTexts = collectTexts(loadingTree);
-    assert(loadingTexts.filter(function (t) { return t === "Loading\u2026"; }).length >= 5, "loading placeholders missing");
+    assert(loadingTexts.filter(function (t) { return t === "Loading\u2026"; }).length >= 6, "loading placeholders missing");
     assert(loadingTexts.indexOf("Last Assistant Message") >= 0, "last message card missing in loading state");
     assert(loadingTexts.indexOf("Turn Timing") >= 0, "timing card missing in loading state");
+    assert(loadingTexts.indexOf("Raw responses") >= 0, "raw responses card missing in loading state");
     assert(loadingTexts.indexOf("Tool Timing") >= 0, "tool timing card missing in loading state");
 
     window.__resourceMode = "error";
     var errorTree = captured.panel.render(mockView, { sessionId: sid, directory: "C:/tmp", active: true, placement: "side" });
     var errorTexts = collectTexts(errorTree);
-    assert(errorTexts.filter(function (t) { return t.indexOf("Could not load: synthetic failure") === 0; }).length >= 5, "error placeholders missing");
+    assert(errorTexts.filter(function (t) { return t.indexOf("Could not load: synthetic failure") === 0; }).length >= 6, "error placeholders missing");
+    assert(errorTexts.indexOf("Raw responses") >= 0, "raw responses card missing in error state");
     window.__resourceMode = "ready";
 
     function hasBadgeIn(node, label) {
@@ -387,6 +474,9 @@
     var busyCalls = resourceCalls.slice(busyBefore).filter(function (c) { return c.path === callsPath; });
     assert(busyCalls.length === 1 && busyCalls[0].version === sid + ":busy:msg_test0000000000000000000::1", "busy calls version not used, got " + (busyCalls[0] && busyCalls[0].version));
     assert(busyTexts.some(function (t) { return t.indexOf("Turn in progress") === 0; }), "busy note missing");
+    var busyRawSelect = findSelectIn(busyTree);
+    assert(busyRawSelect && busyRawSelect.props.value === "0" && busyRawSelect.props.options[0].label === "Step 3 (latest) \u00b7 stop", "raw responses latest step missing while busy");
+    assert(busyTexts.some(function (t) { return t.indexOf("Turn in progress \u2014 showing the last closed turn") === 0; }), "raw responses busy note missing");
     assert(hasBadgeIn(busyTree, "7.6s"), "last turn badge missing while busy");
     services.Sessions.Get = function (id) { return id === sid ? mockSession : null; };
 
@@ -396,13 +486,16 @@
 
     timingFixture.data = [];
     var noTimingTree = captured.panel.render(mockView, { sessionId: sid, directory: "C:/tmp", active: true, placement: "side" });
-    assert(collectTexts(noTimingTree).indexOf("No timing data yet.") >= 0, "no-timing placeholder missing");
+    var noTimingTexts = collectTexts(noTimingTree);
+    assert(noTimingTexts.indexOf("No timing data yet.") >= 0, "no-timing placeholder missing");
+    assert(noTimingTexts.indexOf("No raw responses yet.") >= 0, "no-raw-responses placeholder missing");
 
     services.Sessions.Get = function (id) { return id === sid ? busySession : null; };
     var waitingTree = captured.panel.render(mockView, { sessionId: sid, directory: "C:/tmp", active: true, placement: "side" });
     var waitingTexts = collectTexts(waitingTree);
-    assert(waitingTexts.indexOf("Waiting for the first completed step.") >= 0, "busy waiting state missing");
+    assert(waitingTexts.filter(function (t) { return t === "Waiting for the first completed step."; }).length === 2, "busy waiting state missing from timing/raw cards");
     assert(hasBadgeIn(waitingTree, "running"), "running badge missing");
+    assert(hasBadgeIn(waitingTree, "waiting"), "raw waiting badge missing");
     services.Sessions.Get = function (id) { return id === sid ? mockSession : null; };
 
     // Hidden reasoning (empty reasoning text with reasoning tokens) falls back to streamed - created.
@@ -421,7 +514,73 @@
     assert(truncatedTexts.indexOf("Latest 1 step \u00b7 page truncated") >= 0, "truncated-turn scope missing");
     assert(truncatedTexts.indexOf("Step 1") >= 0, "truncated-turn step label missing");
     assert(truncatedTexts.indexOf("3.0s") >= 0, "truncated-turn wall time 3.0s missing");
+    var truncatedRawSelect = findSelectIn(truncatedTree);
+    assert(truncatedRawSelect && truncatedRawSelect.props.options.length === 1 && truncatedRawSelect.props.options[0].label === "Step 1 (latest) \u00b7 stop", "raw responses truncated-turn step option missing");
+    assert(truncatedTexts.some(function (t) { return t.indexOf("Turn page truncated (newest 100 messages)") === 0; }), "raw responses page-truncated note missing");
     timingFixture.data = savedTimingData;
+
+    // Raw JSON cap: long message JSON is truncated by default with an explicit
+    // hidden-count note, Copy JSON copies the complete step, and Show full
+    // raises the display limit to 500,000 characters.
+    var hugeRawStep = JSON.parse(JSON.stringify(savedTimingData.filter(function (m) { return m.id === "msg_step_final"; })[0]));
+    hugeRawStep.content = [{ type: "text", text: new Array(30001).join("x") }];
+    timingFixture.data = [hugeRawStep];
+    var rawCappedTree = captured.panel.render(mockView, { sessionId: sid, directory: "C:/tmp", active: true, placement: "side" });
+    var rawCappedCode = collectUi(rawCappedTree, "code", [])[0];
+    var rawCappedTexts = collectTexts(rawCappedTree);
+    assert(rawCappedCode && rawCappedCode.props.content.length === 24000, "raw JSON should be capped at 24,000 chars, got " + (rawCappedCode && rawCappedCode.props.content.length));
+    var rawCappedSelect = findSelectIn(rawCappedTree);
+    assert(rawCappedSelect && rawCappedSelect.props.value === "0" && rawCappedSelect.props.options.length === 1, "raw capped step select missing");
+    assert(rawCappedTexts.some(function (t) { return /^Showing first 24,000 of [\d,]+ chars \([\d,]+ hidden; JSON truncated\)\.$/.test(t); }), "raw JSON truncation note missing: " + rawCappedTexts.join(" | "));
+    var cappedToolbar = collectUi(rawCappedTree, "row", []).filter(function (n) { return n.props && n.props.key === "raw-toolbar"; })[0];
+    assert(cappedToolbar && findSelectIn(cappedToolbar) && findButtonIn(cappedToolbar, "Show full") && findButtonIn(cappedToolbar, "Copy JSON"), "step selector, Show full, and Copy JSON should share the raw toolbar row");
+    var showFullBtn = findButtonIn(rawCappedTree, "Show full");
+    assert(showFullBtn && typeof showFullBtn.props.onPress === "function", "Show full button missing for capped JSON");
+    var copyBtn = findButtonIn(rawCappedTree, "Copy JSON");
+    assert(copyBtn && typeof copyBtn.props.onPress === "function", "Copy JSON button missing");
+    assert(copiedTexts.length === 0, "copy should not run before the button is pressed");
+    copyBtn.props.onPress();
+    assert(copiedTexts.length === 1 && copiedTexts[0].length > 30000, "Copy JSON should copy the complete untruncated step, got length " + (copiedTexts[0] && copiedTexts[0].length));
+    assert(copiedTexts[0].indexOf('"id": "msg_step_final"') >= 0, "copied JSON should be the selected assistant step");
+    assert(copiedTexts[0].charAt(copiedTexts[0].length - 1) === "}", "copied JSON should not be truncated");
+    assert(toasts.length === 1 && toasts[0].title === "Copied JSON" && toasts[0].description.indexOf("chars") > 0, "Copy JSON should confirm with a toast");
+
+    var rawBeforeFull = fireCount;
+    showFullBtn.props.onPress();
+    assert(fireCount === rawBeforeFull + 1, "Show full did not fire signal");
+    var rawFullTree = captured.panel.render(mockView, { sessionId: sid, directory: "C:/tmp", active: true, placement: "side" });
+    var rawFullCode = collectUi(rawFullTree, "code", [])[0];
+    var rawFullTexts = collectTexts(rawFullTree);
+    var rawFullExpected = JSON.stringify(hugeRawStep, null, 2).length;
+    assert(rawFullCode && rawFullCode.props.content.length === rawFullExpected, "Show full should render the complete step, got " + (rawFullCode && rawFullCode.props.content.length) + " expected " + rawFullExpected);
+    assert(rawFullTexts.indexOf("Showing full JSON (" + String(rawFullExpected).replace(/\B(?=(\d{3})+(?!\d))/g, ",") + " chars).") >= 0, "full-view note missing: " + rawFullTexts.join(" | "));
+    assert(!rawFullTexts.some(function (t) { return t.indexOf("JSON truncated") > 0; }), "full view should not show the truncated note");
+    assert(findButtonIn(rawFullTree, "Show less") && !findButtonIn(rawFullTree, "Show full"), "Show full should toggle to Show less");
+    assert(findButtonIn(rawFullTree, "Copy JSON"), "Copy JSON button missing in full view");
+    findButtonIn(rawFullTree, "Show less").props.onPress();
+    var rawCappedAgain = captured.panel.render(mockView, { sessionId: sid, directory: "C:/tmp", active: true, placement: "side" });
+    assert(collectUi(rawCappedAgain, "code", [])[0].props.content.length === 24000, "Show less did not restore the 24,000-char view");
+
+    // Ceiling: Show full stops at 500,000 chars; Copy JSON still copies everything.
+    var hugeCeilingStep = JSON.parse(JSON.stringify(savedTimingData.filter(function (m) { return m.id === "msg_step_final"; })[0]));
+    hugeCeilingStep.content = [{ type: "text", text: new Array(520001).join("y") }];
+    timingFixture.data = [hugeCeilingStep];
+    var ceilingCappedTree = captured.panel.render(mockView, { sessionId: sid, directory: "C:/tmp", active: true, placement: "side" });
+    assert(collectUi(ceilingCappedTree, "code", [])[0].props.content.length === 24000, "new step should reset to the capped view");
+    findButtonIn(ceilingCappedTree, "Show full").props.onPress();
+    var ceilingFullTree = captured.panel.render(mockView, { sessionId: sid, directory: "C:/tmp", active: true, placement: "side" });
+    var ceilingFullCode = collectUi(ceilingFullTree, "code", [])[0];
+    var ceilingFullTexts = collectTexts(ceilingFullTree);
+    assert(ceilingFullCode && ceilingFullCode.props.content.length === 500000, "Show full should stop at the 500,000-char display limit, got " + (ceilingFullCode && ceilingFullCode.props.content.length));
+    assert(ceilingFullTexts.some(function (t) { return t.indexOf("Showing first 500,000 of ") === 0 && t.indexOf("500,000-char display limit") > 0 && t.indexOf("Copy JSON") > 0; }), "display-ceiling note missing: " + ceilingFullTexts.join(" | "));
+    copiedTexts.length = 0;
+    findButtonIn(ceilingFullTree, "Copy JSON").props.onPress();
+    assert(copiedTexts.length === 1 && copiedTexts[0].length > 520000, "Copy JSON should bypass the 500,000-char display limit, got length " + (copiedTexts[0] && copiedTexts[0].length));
+    findButtonIn(ceilingFullTree, "Show less").props.onPress();
+    captured.panel.render(mockView, { sessionId: sid, directory: "C:/tmp", active: true, placement: "side" });
+    timingFixture.data = savedTimingData;
+    var rawResetTree = captured.panel.render(mockView, { sessionId: sid, directory: "C:/tmp", active: true, placement: "side" });
+    assert(!findButtonIn(rawResetTree, "Show full") && findButtonIn(rawResetTree, "Copy JSON"), "restored short step should hide Show full and keep Copy JSON");
 
     // Tool Timing empty and missing-detail states.
     var statsTools = statsFixture.tools;

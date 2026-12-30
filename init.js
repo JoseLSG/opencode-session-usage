@@ -10,6 +10,9 @@ const MODEL_CALLS_PAGE_LIMIT = 200;
 const MODEL_CALLS_MAX_PAGES = 20;
 const MODEL_CALLS_SESSION_SHOWN = 4;
 const MODEL_CALLS_MODELS_SHOWN = 6;
+const RAW_RESPONSE_MAX_CHARS = 24000;
+const RAW_RESPONSE_FULL_MAX_CHARS = 500000;
+const RAW_RESPONSE_MAX_LINES = 18;
 
 const BUCKET_LABELS = {
   shell: "Shell",
@@ -532,6 +535,75 @@ function selectTurn(messages) {
   return { steps: steps, wallMs: wallMs, truncated: input < 0 };
 }
 
+function clampRawOffset(offset, total) {
+  if (total <= 0) return 0;
+  const value = Math.round(num(offset));
+  if (value < 0) return 0;
+  if (value >= total) return total - 1;
+  return value;
+}
+
+// Tracks the selected step of the last closed turn: index 0 is the newest
+// step; switching sessions or turns resets the selection to the latest step
+// and back to the capped view.
+function rawResponseOffset(sid, messages, rawView) {
+  const turn = Array.isArray(messages) ? selectTurn(messages) : null;
+  const steps = turn && Array.isArray(turn.steps) ? turn.steps : [];
+  const ids = [];
+  for (let i = 0; i < steps.length; i++) {
+    ids.push(steps[i] && steps[i].id ? String(steps[i].id) : String(i));
+  }
+  const signature = String(sid) + "|" + ids.join(",");
+  if (signature !== rawView.signature) {
+    rawView.signature = signature;
+    rawView.offset = 0;
+    rawView.full = false;
+  }
+  rawView.offset = clampRawOffset(rawView.offset, steps.length);
+  return rawView.offset;
+}
+
+function sliceRawJson(text, max) {
+  if (text.length <= max) return text;
+  let end = max;
+  const code = text.charCodeAt(end - 1);
+  if (code >= 0xd800 && code <= 0xdbff) end -= 1;
+  return text.slice(0, Math.max(0, end));
+}
+
+function formatRawResponseJson(message, showFull) {
+  let raw;
+  try {
+    raw = JSON.stringify(message, null, 2);
+  } catch (err) {
+    raw = String(message);
+  }
+  if (typeof raw !== "string") raw = String(message);
+  const total = raw.length;
+  const limit = showFull ? RAW_RESPONSE_FULL_MAX_CHARS : RAW_RESPONSE_MAX_CHARS;
+  if (total <= limit) {
+    return { text: raw, raw: raw, total: total, shown: total, truncated: false, atCeiling: false };
+  }
+  const shown = sliceRawJson(raw, limit);
+  return { text: shown, raw: raw, total: total, shown: shown.length, truncated: true, atCeiling: Boolean(showFull) };
+}
+
+function rawStepOptionLabel(step, number, total) {
+  let label = "Step " + fmtInt(number) + (number === total ? " (latest)" : "");
+  const finish = step && typeof step.finish === "string" && step.finish !== "" ? step.finish : "";
+  const failed = Boolean(step && (step.error || finish === "error"));
+  if (failed) label += " \u00b7 failed";
+  else if (finish) label += " \u00b7 " + finish;
+  else if (step && step.retry) label += " \u00b7 retry";
+  const content = step && Array.isArray(step.content) ? step.content : [];
+  let tools = 0;
+  for (let i = 0; i < content.length; i++) {
+    if (content[i] && content[i].type === "tool") tools += 1;
+  }
+  if (tools > 0) label += " \u00b7 " + fmtInt(tools) + (tools === 1 ? " tool" : " tools");
+  return label;
+}
+
 function analyzeTurn(messages) {
   if (!Array.isArray(messages)) return null;
   const turn = selectTurn(messages);
@@ -748,6 +820,133 @@ function buildTimingCard(state, session) {
   }
 
   return card("timing", "Turn Timing", a.wallMs !== null ? fmtDuration(a.wallMs) : null, nodes);
+}
+
+function buildRawResponsesCard(state, session, offset, showFull, actions) {
+  const busy = Boolean(session && session.busy);
+  if (!Array.isArray(state.data)) {
+    if (state.error) return placeholderCard("raw", "Raw responses", state.error);
+    if (state.data !== null && state.data !== undefined) {
+      return card("raw", "Raw responses", null, [
+        ui.text("No raw responses yet.", { key: "raw-empty", size: 12, color: "text-weak", wrap: true }),
+      ]);
+    }
+    return placeholderCard("raw", "Raw responses", null);
+  }
+  const turn = selectTurn(state.data);
+  const steps = turn && Array.isArray(turn.steps) ? turn.steps : [];
+  if (steps.length === 0) {
+    return card("raw", "Raw responses", busy ? "waiting" : null, [
+      ui.text(busy ? "Waiting for the first completed step." : "No raw responses yet.", {
+        key: "raw-empty",
+        size: 12,
+        color: "text-weak",
+        wrap: true,
+      }),
+    ]);
+  }
+
+  const total = steps.length;
+  const index = clampRawOffset(offset, total);
+  const number = total - index;
+  const step = steps[index];
+  const expanded = Boolean(showFull);
+  const json = formatRawResponseJson(step, expanded);
+  const nodes = [];
+  const options = [];
+  for (let i = 0; i < total; i++) {
+    options.push({
+      value: String(i),
+      label: rawStepOptionLabel(steps[i], total - i, total),
+    });
+  }
+
+  // The step selector and the raw-JSON actions share one row so the buttons
+  // do not take a line of their own.
+  const toolbar = [
+    ui.select({
+      key: "raw-step-select",
+      grow: 1,
+      minW: 0,
+      value: String(index),
+      options: options,
+      onChange: actions && actions.select ? actions.select : undefined,
+    }),
+  ];
+  if (json.total > RAW_RESPONSE_MAX_CHARS) {
+    toolbar.push(ui.button({
+      key: "raw-toggle-full",
+      text: expanded ? "Show less" : "Show full",
+      size: "small",
+      variant: "ghost",
+      onPress: actions && actions.toggleFull ? actions.toggleFull : undefined,
+    }));
+  }
+  toolbar.push(ui.button({
+    key: "raw-copy",
+    text: "Copy JSON",
+    size: "small",
+    variant: "ghost",
+    onPress: function () {
+      if (actions && actions.copy) {
+        actions.copy(json.raw, "Step " + fmtInt(number) + " \u00b7 " + fmtInt(json.total) + " chars");
+      }
+    },
+  }));
+  nodes.push(ui.row({ key: "raw-toolbar", w: "full", align: "center", gap: 8, justify: "between" }, toolbar));
+
+  const label = modelLabel(step);
+  nodes.push(ui.text(label, {
+    key: "raw-model",
+    size: 11,
+    color: "text-weaker",
+    noWrap: true,
+    truncate: true,
+    help: label,
+  }));
+
+  nodes.push(ui.code({
+    key: "raw-json",
+    w: "full",
+    content: json.text,
+    language: "json",
+    wrap: true,
+    maxLines: RAW_RESPONSE_MAX_LINES,
+  }));
+
+  if (json.truncated) {
+    const hidden = Math.max(0, json.total - json.shown);
+    nodes.push(ui.text(
+      expanded
+        ? "Showing first " + fmtInt(json.shown) + " of " + fmtInt(json.total) + " chars (" + fmtInt(hidden) + " hidden at the " + fmtInt(RAW_RESPONSE_FULL_MAX_CHARS) + "-char display limit; Copy JSON for the complete step)."
+        : "Showing first " + fmtInt(json.shown) + " of " + fmtInt(json.total) + " chars (" + fmtInt(hidden) + " hidden; JSON truncated).",
+      { key: "raw-truncated", size: 11, color: "text-weaker", wrap: true }
+    ));
+  } else if (expanded) {
+    nodes.push(ui.text(
+      "Showing full JSON (" + fmtInt(json.total) + " chars).",
+      { key: "raw-full", size: 11, color: "text-weaker", wrap: true }
+    ));
+  }
+  if (turn.truncated) {
+    nodes.push(ui.text(
+      "Turn page truncated (newest " + fmtInt(TIMING_PAGE_LIMIT) + " messages); only the fetched steps are shown.",
+      { key: "raw-turn-truncated", size: 11, color: "text-weaker", wrap: true }
+    ));
+  }
+  if (busy) {
+    nodes.push(ui.text(
+      "Turn in progress \u2014 showing the last closed turn; updates when it finishes (or press Refresh).",
+      { key: "raw-busy", size: 11, color: "text-weaker", wrap: true }
+    ));
+  }
+
+  nodes.push(ui.text(
+    "Raw JSON of persisted assistant steps from the last closed turn, shown locally only. It can include reasoning, tool inputs/outputs, and provider metadata. The view shows up to " + fmtInt(RAW_RESPONSE_MAX_CHARS) + " chars by default (Show full up to " + fmtInt(RAW_RESPONSE_FULL_MAX_CHARS) + "); Copy JSON copies the complete selected step.",
+    { key: "raw-note", size: 10, color: "text-weaker", wrap: true }
+  ));
+
+  return card("raw", "Raw responses", fmtInt(total) + (total === 1 ? " step" : " steps"), nodes);
 }
 
 function buildOverallCard(state) {
@@ -1258,8 +1457,11 @@ module.exports = plugin.defineWindow(function (ctx) {
   const Sessions = ctx.GetService("Sessions");
   const Server = ctx.GetService("Server");
   const Layout = ctx.GetService("Layout");
+  const System = ctx.GetService("System");
+  const Toast = ctx.GetService("Toast");
   const changed = ctx.CreateSignal();
   let refreshTick = 0;
+  const rawView = { signature: "", offset: 0, full: false };
 
   Sessions.Changed.Connect(function () {
     changed.Fire();
@@ -1273,7 +1475,7 @@ module.exports = plugin.defineWindow(function (ctx) {
   ctx.AddPanel({
     id: PANEL_ID,
     title: "Usage",
-    description: "Session context, tokens, timing, cache, and all-time activity",
+    description: "Session context, tokens, timing, raw responses, cache, and all-time activity",
     icon: "status",
     order: 30,
     launcher: false,
@@ -1314,6 +1516,28 @@ module.exports = plugin.defineWindow(function (ctx) {
       const contextState = readResource(contextRes);
       const statsState = readResource(statsRes);
       const timingState = readResource(timingRes);
+      const rawOffset = rawResponseOffset(sid, timingState.data, rawView);
+      const rawFull = Boolean(rawView.full);
+      const rawActions = {
+        select: function (ev) {
+          const value = ev && ev.value !== undefined && ev.value !== null ? String(ev.value) : "";
+          const next = parseInt(value, 10);
+          if (Number.isFinite(next)) {
+            if (next !== rawView.offset) rawView.full = false;
+            rawView.offset = next;
+            changed.Fire();
+          }
+        },
+        toggleFull: function () {
+          rawView.full = !rawView.full;
+          changed.Fire();
+        },
+        copy: function (text, label) {
+          if (typeof text !== "string") return;
+          if (System && typeof System.CopyText === "function") System.CopyText(text);
+          if (Toast && typeof Toast.Success === "function") Toast.Success("Copied JSON", label || "");
+        },
+      };
 
       const memoVersion = [
         String(sid),
@@ -1330,6 +1554,8 @@ module.exports = plugin.defineWindow(function (ctx) {
         String(statsRes && statsRes.generation !== undefined ? statsRes.generation : -1),
         String(timingRes && timingRes.generation !== undefined ? timingRes.generation : -1),
         String(callsState.generation),
+        String(rawOffset),
+        rawFull ? "full" : "capped",
       ].join("|");
 
       return view.Memo("session-usage-panel", memoVersion, function () {
@@ -1362,6 +1588,7 @@ module.exports = plugin.defineWindow(function (ctx) {
           buildSessionCard(sessionState),
           buildLastMessageCard(session),
           buildTimingCard(timingState, session),
+          buildRawResponsesCard(timingState, session, rawOffset, rawFull, rawActions),
           buildOverallCard(statsState),
           buildModelCallsCard(statsState, callsState),
           buildToolTimingCard(statsState),

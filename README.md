@@ -1,12 +1,12 @@
 # opencode-session-usage
 
-A local [OpenCode Desktop](https://opencode.ai) GUI plugin that adds a **Usage** side-panel tab showing where a session's context is going, how many tokens you have used, how many model calls each model handled, how long the last turn took, and which tools are slowest — current session, last assistant message, and all time.
+A local [OpenCode Desktop](https://opencode.ai) GUI plugin that adds a **Usage** side-panel tab showing where a session's context is going, how many tokens you have used, how many model calls each model handled, how long the last turn took, which tools are slowest, and the raw JSON of the last turn's assistant responses — current session, last assistant message, and all time.
 
 ## Preview
 
 ![Usage panel in OpenCode Desktop](docs/preview.png)
 
-*Real capture of the Usage panel in OpenCode Desktop, cropped to the panel (the session list and chat are not included). The full panel is shown as two equal-height halves side by side: top cards on the left, lower cards on the right. Captured while a turn was still running, so Turn Timing shows its "in progress" note and the last turn is the latest closed one.*
+*Real capture of the Usage panel in OpenCode Desktop, cropped to the panel (the session list and chat are not included). The full panel is shown as two equal-height halves side by side: the header, Context, Session Totals, Last Assistant Message, Turn Timing, and Raw responses cards on the left; All Sessions, Model calls, and Tool Timing on the right. Captured while a turn was still running, so Turn Timing shows its "in progress" note and Raw responses shows the last closed turn's step JSON viewport.*
 
 ## What it shows
 
@@ -17,6 +17,7 @@ A local [OpenCode Desktop](https://opencode.ai) GUI plugin that adds a **Usage**
 | **Session Totals** | Model label, cost badge, and the session's Input / Output / Reasoning / Cache read / Cache write / Cache hit metrics. |
 | **Last Assistant Message** | The same token breakdown for the latest assistant step, read from live session state. |
 | **Turn Timing** | Last completed turn: total time, median TTFT, throughput, tool share, a model/tool split bar, and the last 6 completed steps with per-step TTFT, model/tool time, and tok/s. |
+| **Raw responses** | The last closed turn's persisted assistant steps as raw JSON, picked from a step dropdown (latest by default; options show finish and tool count), pretty-printed in a scrollable, selectable code block. The view shows the first 24,000 characters by default, **Show full** raises the display limit to 500,000 characters, and **Copy JSON** copies the complete selected step. |
 | **All Sessions** | Sessions, prompts, calls, active days, streak, cache hit, all-time tokens, recent daily-calls bar chart, and tool success/failure totals. |
 | **Model calls** | This session's calls per model/variant (persisted assistant steps), with failed counts and the latest error (for example a 429 rate limit). All time: total calls and model count in the section header, top 6 models by total tokens with share bars and call counts, plus `Other (n models)`. |
 | **Tool Timing** | Top 6 tools by call count with median duration (`durationP50`), relative-duration bars, call counts, and failure/running notes, plus `Other (n tools)`. |
@@ -40,7 +41,8 @@ How Turn Timing is derived (from the session's newest message page, `order=desc&
 - **Throughput** = `(output + reasoning) / decode time`, where decode time is `streamed − firstToken`. As in OpenCode's TUI, a step falls back to `streamed − created` when its reasoning text is hidden (visible reasoning characters fewer than reasoning tokens) or when the result would exceed 3,000 tok/s.
 - **Tool share** = summed tool time ÷ turn time; the caption shows `Model`, `Tool`, and (when at least 100 ms) `Other`, which covers prompt queueing, gaps between steps, and failed steps.
 - Failed steps (provider errors) and unfinished steps are excluded from the sums and noted as `N failed excluded`. A turn that fills the whole 100-message page is labelled `page truncated`.
-- The message page is fetched once when a turn finishes (and on **Refresh**), not on every streamed update, because it includes full message and tool-output content. The plugin uses only timestamps and token counts.
+- The message page is fetched once when a turn finishes (and on **Refresh**), not on every streamed update, because it includes full message and tool-output content.
+- **Raw responses** reuses that same message page (no extra request). It shows one assistant step of the last closed turn at a time, chosen from a dropdown that lists steps newest-first with labels like `Step 48 (latest) · stop` or `Step 47 · tool-calls · 2 tools`; it defaults to the latest step and resets to the latest when the session or turn changes. The step's exact persisted assistant message JSON is pretty-printed with 2-space indentation in a scrollable, selectable `ui.code` block (`language: "json"`, wrapping, 18-line viewport). By default it shows the first 24,000 characters; when cut, a note reports `Showing first 24,000 of Y chars (N hidden; JSON truncated).` **Show full** toggles the selected step to the complete JSON up to a 500,000-character display ceiling (with a note when the ceiling is reached), resets to the capped view on step or turn changes, and **Copy JSON** copies the complete untruncated step JSON to the clipboard regardless of the display limit, with a local confirmation toast. It can include reasoning text, tool inputs/outputs, and provider metadata; while a turn is running, the card keeps showing the last closed turn and notes that it updates when the turn finishes or **Refresh** is pressed.
 
 ## Requirements
 
@@ -96,7 +98,7 @@ Relative paths (`"./plugins/session-usage"`), absolute paths, and `file://` URLs
 - Or open the side panel's **`+`** menu and choose **Usage** (the `Ctrl+Alt+U` shortcut is shown beside it).
 - Or run the command palette (`Ctrl+P`) and search **Usage** → **Usage: Toggle session usage panel**.
 - The panel also appears as the **Usage** tab in the side-panel tab strip.
-- **Refresh** re-requests the data (including a mid-turn timing and model-call snapshot); the panel also updates automatically as the session changes, and Turn Timing and current-session model calls update when a running turn finishes.
+- **Refresh** re-requests the data (including a mid-turn timing, raw-response, and model-call snapshot); the panel also updates automatically as the session changes, and Turn Timing, Raw responses, and current-session model calls update when a running turn finishes.
 
 ## Data and privacy
 
@@ -105,12 +107,12 @@ The plugin is read-only. It makes GET requests through OpenCode's resource cache
 - `/api/session/{id}` — session totals and model
 - `/api/experimental/session/{id}/context/usage?topItems=1` — context, cache, and source buckets
 - `/api/experimental/session/stats?tools=detail` — all-time stats, daily activity, per-model usage and call counts, and per-tool call counts and median durations
-- `/api/session/{id}/message?order=desc&limit=100` — newest 100 messages, used only for Turn Timing (timestamps and token counts)
+- `/api/session/{id}/message?order=desc&limit=100` — newest 100 messages, used for Turn Timing (timestamps and token counts) and Raw responses (raw assistant message JSON); no extra request is made for raw responses
 - `/api/session/{id}/message?order=desc&limit=200&type=assistant` (and older pages via `cursor.next`) — assistant steps for current-session model call counts, failed counts, and the latest error message/status
 
-The **Last Assistant Message** card uses `Session.usage` already held in memory. The message pages do contain message text and tool output, but the plugin never displays, stores, or forwards it; Turn Timing reads only the turn structure, timestamps, and token counts, and Model calls reads only each assistant step's model, finish, and error metadata. The first message pages run when the session opens, when a running turn finishes, and when you press **Refresh** — not on every streamed update; older cursor pages are cached and only re-requested when the cursor changes.
+The **Last Assistant Message** card uses `Session.usage` already held in memory. The newest message page contains full message text and tool output; **Raw responses** displays the selected assistant step's persisted JSON on screen (reasoning text, tool inputs/outputs stored in tool state, and provider metadata when present): 24,000 characters by default, up to 500,000 characters when **Show full** is on. **Copy JSON** puts the complete untruncated step JSON on the system clipboard when you press it and shows a local toast; the plugin itself does not persist that text. The plugin never displays user prompts or chat messages outside that raw assistant-step JSON, and it never stores or forwards message content; Turn Timing reads only the turn structure, timestamps, and token counts, and Model calls reads only each assistant step's model, finish, and error metadata. The first message pages run when the session opens, when a running turn finishes, and when you press **Refresh** — not on every streamed update; older cursor pages are cached and only re-requested when the cursor changes.
 
-It declares no capabilities, makes no external network calls, writes no files, uses no durable stores, and sends no telemetry. The only persistent trace is OpenCode Desktop's own plugin approval record (tied to the SHA-256 hash of the plugin files); editing files may prompt for approval again.
+It declares no capabilities, makes no external network calls, writes no files, uses no durable stores, and sends no telemetry. The clipboard is only written when you press **Copy JSON**. The raw messages themselves live in OpenCode's local session store, and their lifetime is whatever OpenCode keeps there (the plugin does not create, shorten, or manage that storage). The only persistent trace is OpenCode Desktop's own plugin approval record (tied to the SHA-256 hash of the plugin files); editing files may prompt for approval again.
 
 ## Development
 
@@ -185,7 +187,7 @@ scripts/lib/browser.sh      Shared bash browser discovery and path conversion
 test/                  Offline headless-browser test and sanitized fixtures
 ```
 
-The only real screenshot committed is `docs/preview.png`, cropped to the Usage panel itself: it shows the panel's aggregate usage numbers, model identifiers, and tool names, with no session list, conversation text, or workspace paths. The offline test uses only sanitized fixtures and never reads real session data.
+The only real screenshot committed is `docs/preview.png`, cropped to the Usage panel itself: it shows the panel's aggregate usage numbers, model identifiers, tool names, and the Raw responses card's visible assistant JSON viewport (metadata and the start of a reasoning part), with no session list, user prompts, chat transcript, or workspace paths. The offline test uses only sanitized fixtures and never reads real session data.
 
 ## Roadmap
 

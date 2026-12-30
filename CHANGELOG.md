@@ -2,6 +2,49 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.5.0] - 2026-12-30
+
+### Added
+
+- **Raw responses** card: shows the last closed turn's persisted assistant
+  steps as raw JSON, one step at a time from a step dropdown that lists steps
+  newest-first with their finish status and tool count (defaulting to the
+  latest step). It reuses the Turn Timing message page, so there is no extra
+  request.
+  - Each step is the exact assistant message object pretty-printed with
+    2-space indentation in a scrollable, selectable `ui.code` block
+    (`language: "json"`, wrapping, 18-line viewport). The step selector and the
+    action buttons share one row above the code block; the model label sits
+    below that row.
+  - The view shows the first 24,000 characters by default; when cut, a note
+    reports `Showing first 24,000 of Y chars (N hidden; JSON truncated).`
+  - **Show full** / **Show less** toggles the selected step between the capped
+    view and the complete JSON up to a 500,000-character display ceiling.
+    Reaching the ceiling shows a note that points to **Copy JSON** for the
+    rest. The view returns to the capped state when the step, session, or turn
+    changes.
+  - **Copy JSON** copies the complete untruncated step JSON to the clipboard
+    (via `System.CopyText`) regardless of the display limit and confirms with
+    a local `Toast.Success` notification.
+  - The step selection resets when the session or turn changes; a busy note
+    clarifies that the card shows the last closed turn until the running turn
+    finishes or **Refresh** is pressed.
+  - Full message JSON can include reasoning text, tool call inputs and outputs
+    inside tool state, and provider metadata. A footer note states that the
+    raw content is shown locally only.
+- Offline tests cover the raw JSON card, default latest-step view, step
+  dropdown labels and selection, memo-version invalidation, the 24,000-character
+  cap and hidden-count note, Show full and its 500,000-character ceiling,
+  Copy JSON copying the complete step plus its toast, busy/empty/loading/error
+  states, and that no extra message endpoint is requested. The UI test mock now
+  supports `ui.code` and `ui.select`, and the service mock adds `System` and
+  `Toast`.
+
+### Changed
+
+- Panel, package, and manifest descriptions mention raw turn responses; README
+  derivation and privacy sections document the raw JSON display.
+
 ## [0.4.1] - 2026-12-30
 
 ### Changed

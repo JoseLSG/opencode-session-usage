@@ -9,4 +9,3 @@ desktop.ini
 # Local test artifacts
 test/.edge-profile/
 test/out/
-test/preview-synthetic.png

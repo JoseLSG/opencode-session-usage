@@ -7,13 +7,12 @@ All notable changes to this project are documented in this file.
 ### Added
 
 - Bash equivalents of the dev scripts: `scripts/install-local.sh`,
-  `scripts/render-preview.sh`, `test/run.sh`, and the shared
-  `scripts/lib/browser.sh` helper (browser discovery plus path conversion).
-  They run on native Linux/macOS, WSL (using the Windows Chrome/Edge browser
-  through interop and installing into the Windows profile), and Git Bash, and
-  mirror the PowerShell scripts (`BROWSER` / `PLUGINS_DIR` overrides, optional
-  output path for the preview). `.gitattributes` pins `*.sh` to LF line endings
-  and the scripts are marked executable in git.
+  `test/run.sh`, and the shared `scripts/lib/browser.sh` helper (browser
+  discovery plus path conversion). They run on native Linux/macOS, WSL (using
+  the Windows Chrome/Edge browser through interop and installing into the
+  Windows profile), and Git Bash, and mirror the PowerShell scripts (`BROWSER` /
+  `PLUGINS_DIR` overrides). `.gitattributes` pins `*.sh` to LF line endings and
+  the scripts are marked executable in git.
 
 ### Changed
 
@@ -21,17 +20,19 @@ All notable changes to this project are documented in this file.
   the **Usage** panel, cropped to the panel and laid out as two equal-height
   halves side by side. It shows only the panel's own metrics, model
   identifiers, and tool names — no session list, conversation text, or
-  workspace paths. The synthetic fixture renderer (`scripts/render-preview.ps1`
-  / `.sh`) now writes `test/preview-synthetic.png` by default instead of
-  overwriting the README image, and its test-double layout maps `grow: 1` to
-  `flex-basis: 0` so equal-width metric columns align across rows. Plugin code
-  and version are unchanged.
+  workspace paths. Plugin code and version are unchanged.
+
+### Removed
+
+- The synthetic fixture preview renderer (`test/preview.html`,
+  `test/preview.js`, `scripts/render-preview.ps1`, and
+  `scripts/render-preview.sh`), along with its README instructions and
+  `.gitignore` entry. README previews are now taken from the real Desktop app.
 
 ### Documentation
 
 - README Development section now shows both PowerShell and bash commands for
-  install, test, and preview, including WSL interop and browser-detection
-  notes.
+  install and test, including WSL interop and browser-detection notes.
 
 - Development instructions now cover Linux and macOS (`pwsh -NoProfile -File ...`)
   alongside Windows PowerShell, and `scripts/install-local.ps1` defaults to the

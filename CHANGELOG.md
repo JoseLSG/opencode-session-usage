@@ -2,10 +2,32 @@
 
 All notable changes to this project are documented in this file.
 
-## [Unreleased]
+## [0.4.0] - 2026-12-30
 
 ### Added
 
+- **Model calls** card (replaces **Models**), focused on model call counts
+  rather than only token share:
+  - **This session** lists the models/variants used in the current session,
+    sorted by call count (top 4 plus an `Other` row), with each model's calls,
+    failed-step count, and the latest session error (for example
+    `Rate limited (429)`). Counts come from persisted `assistant` messages
+    fetched via `type=assistant` pages, following `cursor.next` for older
+    history and capping at 20 pages / 4,000 steps with a truncation note.
+  - **All time** keeps the top 6 models by total tokens and token-share bars,
+    now labeled with call counts, plus `Other (n models)` with combined calls;
+    the card badge shows total all-time calls.
+  - A footer note defines a model call as one model generation step (a turn
+    with tool calls uses several), notes that failed/retried or subagent steps
+    are not 1:1 with provider requests, and that subagents count only in All
+    time. No quota/remaining-limit estimate is shown.
+- **All Sessions** now labels its KPI **Calls** (with a help tooltip defining
+  the unit) and its chart **Daily calls** (series `Calls`), matching the new
+  card's terminology.
+- Offline tests cover current-session per-model counts across cursor pages,
+  variant grouping, failed steps and the last error line, all-time call
+  captions and overflow, the empty-session state, the 20-page cap/truncation
+  note, refresh/busy resource versions, and the updated labels.
 - Bash equivalents of the dev scripts: `scripts/install-local.sh`,
   `test/run.sh`, and the shared `scripts/lib/browser.sh` helper (browser
   discovery plus path conversion). They run on native Linux/macOS, WSL (using
@@ -20,7 +42,13 @@ All notable changes to this project are documented in this file.
   the **Usage** panel, cropped to the panel and laid out as two equal-height
   halves side by side. It shows only the panel's own metrics, model
   identifiers, and tool names — no session list, conversation text, or
-  workspace paths. Plugin code and version are unchanged.
+  workspace paths. Refreshed for this release to show the **Model calls** card.
+- Current-session call counts add one assistant-only message resource
+  (`/api/session/{id}/message?order=desc&limit=200&type=assistant`) plus cached
+  cursor pages; the first page shares Turn Timing's turn-completion/manual
+  Refresh cadence, so nothing extra runs on every streamed token.
+- Data/privacy documentation lists the new assistant-only message request and
+  clarifies that only model, finish, and error metadata are read from it.
 
 ### Removed
 
@@ -31,6 +59,9 @@ All notable changes to this project are documented in this file.
 
 ### Documentation
 
+- README What it shows, derivation notes, Use, and Data and privacy sections
+  describe the **Model calls** card, what counts as a model call, pagination
+  and the page cap, and why totals are not provider quotas.
 - README Development section now shows both PowerShell and bash commands for
   install and test, including WSL interop and browser-detection notes.
 

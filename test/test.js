@@ -201,7 +201,7 @@
     assert(hasText("Session Totals"), "missing Session Totals");
     assert(hasText("Last Assistant Message"), "missing Last Assistant Message");
     assert(hasText("All Sessions"), "missing All Sessions");
-    assert(hasText("Models"), "missing Models");
+    assert(hasText("Model calls"), "missing Model calls");
     assert(hasText("Turn Timing"), "missing Turn Timing card");
     assert(hasText("opencode/deepseek-v4.1-flash-free"), "model label not shown (Session modelId)");
     assert(!hasTextContaining("opencode/ses_"), "session id used as model id");
@@ -211,7 +211,8 @@
     assert(hasText("Cache read"), "missing Cache read metric");
     assert(hasText("Cache write"), "missing Cache write metric");
     assert(hasText("Cache hit"), "missing Cache hit metric");
-    assert(hasText("Daily steps"), "missing daily chart heading");
+    assert(hasText("Calls"), "missing Calls metric label");
+    assert(hasText("Daily calls"), "missing daily calls chart heading");
 
     // Context fixture checks.
     var ctxFixture = fixtures[Object.keys(fixtures).filter(function (k) { return k.indexOf("context/usage") >= 0; })[0]].data;
@@ -236,7 +237,7 @@
     var inputStr = String(sInputTotal).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
     assert(hasText(inputStr), "session total input " + inputStr + " not found");
     assert(hasBadge("$0.00"), "cost badge missing");
-    assert(texts.some(function (t) { return t.indexOf("Other (") === 0; }), "models overflow row missing");
+    assert(hasText("Other (3 models)"), "models overflow row missing");
 
     // Last message fixture checks (from mock Session.usage).
     var lastInputTotal = 31507 + 48640;
@@ -275,6 +276,28 @@
     assert(!hasText("25ms"), "overflow tool median should not be shown");
     assert(hasTextContaining("Median time per call"), "tool timing note missing");
 
+    // Model calls checks: current session counts from assistant-only pages
+    // (3 deepseek default incl. 1 failed, 2 flint default, 1 deepseek #high)
+    // and all-time counts from stats models.
+    var callsPath = "/api/session/" + sid + "/message?order=desc&limit=200&type=assistant";
+    var callsOlderPath = "/api/session/" + sid + "/message?limit=200&type=assistant&cursor=cursor_calls_older";
+    assert(hasText("This session"), "missing This session calls section");
+    assert(hasText("All time"), "missing All time calls section");
+    assert(hasText("6 calls \u00b7 1 failed"), "current session calls summary missing");
+    assert(hasText("3 calls \u00b7 1 failed"), "deepseek default call count missing");
+    assert(hasText("2 calls"), "flint call count missing");
+    assert(hasText("1 call"), "deepseek high singular call count missing");
+    assert(hasText("Last error: Rate limited (429)"), "last session error missing");
+    assert(hasText("499 calls"), "all-time deepseek call count missing");
+    assert(hasText("85.1K tok \u00b7 10 calls"), "all-time overflow calls missing");
+    assert(hasText("Model call = one model generation step; a turn with tool calls uses several. This session counts its persisted assistant steps; subagent sessions are included in All time only."), "model calls note missing");
+    assert(hasBadge("791"), "all-time calls badge missing");
+    var callsFirst = resourceCalls.filter(function (c) { return c.path === callsPath; });
+    assert(callsFirst.length === 1 && callsFirst[0].version === sid + ":idle:msg_test0000000000000000000::0", "calls first page version not keyed to idle + usageMessageId + tick, got " + (callsFirst[0] && callsFirst[0].version));
+    var callsOlder = resourceCalls.filter(function (c) { return c.path === callsOlderPath; });
+    assert(callsOlder.length === 1 && callsOlder[0].version === "0", "older calls page not requested with stable version 0");
+    assert(callsOlder[0].items === false, "calls resource must use decoded json body");
+
     // Turn Timing checks (fixture: 2 timed steps + 1 failed step, bounded by idle markers).
     var timingPath = "/api/session/" + sid + "/message?order=desc&limit=100";
     assert(hasText("Last turn \u00b7 3 steps"), "timing scope label missing");
@@ -307,6 +330,8 @@
     assert(resourceCalls[resourceCalls.length - 1].version.indexOf(":1") >= 0, "refresh tick not in version");
     var refreshedTiming = resourceCalls[resourceCalls.length - 1];
     assert(refreshedTiming.path === timingPath && refreshedTiming.version === sid + ":idle:msg_test0000000000000000000::1", "refresh did not re-key the timing resource");
+    var refreshedCalls = resourceCalls.filter(function (c) { return c.path === callsPath && c.version === sid + ":idle:msg_test0000000000000000000::1"; });
+    assert(refreshedCalls.length === 1, "refresh did not re-key the first calls page");
 
     // Simulate Sessions.Changed firing.
     var beforeFire = fireCount;
@@ -357,6 +382,8 @@
     var busyTexts = collectTexts(busyTree);
     var busyTimingCalls = resourceCalls.slice(busyBefore).filter(function (c) { return c.path === timingPath; });
     assert(busyTimingCalls.length === 1 && busyTimingCalls[0].version === sid + ":busy:msg_test0000000000000000000::1", "busy timing version not used, got " + (busyTimingCalls[0] && busyTimingCalls[0].version));
+    var busyCalls = resourceCalls.slice(busyBefore).filter(function (c) { return c.path === callsPath; });
+    assert(busyCalls.length === 1 && busyCalls[0].version === sid + ":busy:msg_test0000000000000000000::1", "busy calls version not used, got " + (busyCalls[0] && busyCalls[0].version));
     assert(busyTexts.some(function (t) { return t.indexOf("Turn in progress") === 0; }), "busy note missing");
     assert(hasBadgeIn(busyTree, "7.6s"), "last turn badge missing while busy");
     services.Sessions.Get = function (id) { return id === sid ? mockSession : null; };
@@ -409,6 +436,47 @@
     statsTools.usage = savedUsage;
     var restoredTree = captured.panel.render(mockView, { sessionId: sid, directory: "C:/tmp", active: true, placement: "side" });
     assert(collectTexts(restoredTree).indexOf("666ms") >= 0, "tool timing did not restore after fixture reset");
+
+    // Model calls empty session state.
+    var callsFixture = fixtures[callsPath];
+    var callsOlderFixture = fixtures[callsOlderPath];
+    var savedCallsData = callsFixture.data;
+    var savedCallsCursor = callsFixture.cursor;
+    callsFixture.data = [];
+    callsFixture.cursor = {};
+    var noCallsTree = captured.panel.render(mockView, { sessionId: sid, directory: "C:/tmp", active: true, placement: "side" });
+    var noCallsTexts = collectTexts(noCallsTree);
+    assert(noCallsTexts.indexOf("No calls in this session yet.") >= 0, "no-calls-session placeholder missing");
+    assert(noCallsTexts.indexOf("499 calls") >= 0, "all-time calls should remain when current session is empty");
+    callsFixture.data = savedCallsData;
+    callsFixture.cursor = savedCallsCursor;
+
+    // Model calls page cap: 20 pages of one call each stays bounded and notes truncation.
+    var capPaths = [callsPath];
+    callsFixture.data = [{ id: "cap_0", type: "assistant", model: { id: "deepseek-v4.1-flash-free", providerID: "opencode", variant: "default" }, finish: "stop" }];
+    callsFixture.cursor = { next: "cap_0" };
+    for (var capPage = 0; capPage < 19; capPage++) {
+      var capCursor = "cap_" + capPage;
+      var capNext = "cap_" + (capPage + 1);
+      var capPath = "/api/session/" + sid + "/message?limit=200&type=assistant&cursor=" + capCursor;
+      fixtures[capPath] = {
+        data: [{ id: "cap_msg_" + capPage, type: "assistant", model: { id: "deepseek-v4.1-flash-free", providerID: "opencode", variant: "default" }, finish: "stop" }],
+        cursor: { next: capNext },
+      };
+      capPaths.push(capPath);
+    }
+    var cappedTree = captured.panel.render(mockView, { sessionId: sid, directory: "C:/tmp", active: true, placement: "side" });
+    var cappedTexts = collectTexts(cappedTree);
+    assert(cappedTexts.indexOf("20 calls") >= 0, "page-cap current-session count missing");
+    assert(cappedTexts.indexOf("Counting only the latest 20 calls (page cap reached).") >= 0, "page-cap truncation note missing");
+    assert(resourceCalls.filter(function (c) { return c.path === callsPath; }).length > 0, "cap test did not hit calls path");
+    for (var capIdx = 0; capIdx < capPaths.length; capIdx++) {
+      if (capPaths[capIdx] !== callsPath) delete fixtures[capPaths[capIdx]];
+    }
+    delete fixtures["/api/session/" + sid + "/message?limit=200&type=assistant&cursor=cap_19"];
+    callsFixture.data = savedCallsData;
+    callsFixture.cursor = savedCallsCursor;
+    assert(fixtures[callsOlderPath] === callsOlderFixture, "older calls fixture accidentally replaced");
 
     // Session with no last-step usage should show its placeholder.
     var noUsageSession = Object.assign({}, mockSession, { usage: undefined, usageMessageId: undefined });

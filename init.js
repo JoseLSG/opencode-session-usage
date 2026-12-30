@@ -6,6 +6,10 @@ const CONTEXT_LABEL_WIDTH = 116;
 const TIMING_PAGE_LIMIT = 100;
 const TIMING_RECENT_STEPS = 6;
 const TIMING_MAX_TOKENS_PER_SECOND = 3000;
+const MODEL_CALLS_PAGE_LIMIT = 200;
+const MODEL_CALLS_MAX_PAGES = 20;
+const MODEL_CALLS_SESSION_SHOWN = 4;
+const MODEL_CALLS_MODELS_SHOWN = 6;
 
 const BUCKET_LABELS = {
   shell: "Shell",
@@ -32,6 +36,11 @@ function num(value) {
 
 function fmtInt(value) {
   return String(Math.max(0, Math.round(num(value)))).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+}
+
+function fmtCalls(value) {
+  const n = Math.max(0, Math.round(num(value)));
+  return fmtInt(n) + (n === 1 ? " call" : " calls");
 }
 
 function fmtCompact(value) {
@@ -760,7 +769,7 @@ function buildOverallCard(state) {
   nodes.push(metricRow("kpi-1", [
     metricTile("sessions", "Sessions", fmtInt(st.sessions), "Sessions and subagents: " + fmtInt(st.sessions) + " / " + fmtInt(st.subagents)),
     metricTile("prompts", "Prompts", fmtInt(st.prompts)),
-    metricTile("steps", "Steps", fmtInt(st.steps)),
+    metricTile("steps", "Calls", fmtInt(st.steps), "Model calls: one model generation step. A turn with tool calls uses several."),
   ]));
   nodes.push(metricRow("kpi-2", [
     metricTile("active", "Active days", fmtInt(st.activeDays)),
@@ -792,7 +801,7 @@ function buildOverallCard(state) {
     const recent = activity.slice(-14);
     nodes.push(ui.col({ key: "activity", w: "full", gap: 4 }, [
       ui.row({ w: "full", justify: "between", align: "center" }, [
-        ui.text("Daily steps", { size: 11, weight: "semibold", color: "text-weak", noWrap: true }),
+        ui.text("Daily calls", { size: 11, weight: "semibold", color: "text-weak", noWrap: true }),
         ui.text(String(activity.length) + " active days", { size: 11, color: "text-weaker", noWrap: true }),
       ]),
       ui.chart({
@@ -801,7 +810,7 @@ function buildOverallCard(state) {
         height: 84,
         labels: recent.map(function (d) { return String(d && d.date ? d.date : "").slice(5); }),
         series: [{
-          name: "Steps",
+          name: "Calls",
           values: recent.map(function (d) { return num(d && d.steps); }),
         }],
       }),
@@ -819,86 +828,291 @@ function buildOverallCard(state) {
   return card("overall", "All Sessions", fmtCost(st.cost) + " total", nodes);
 }
 
-function buildModelsCard(models) {
-  if (!Array.isArray(models) || models.length === 0) {
-    return card("models", "Models", null, [
-      ui.text("No model usage yet.", { size: 12, color: "text-weak", wrap: true }),
-    ]);
+// Reads the session's persisted assistant steps, newest-first, following
+// cursor.next for older pages (cursor pages omit `order`). The first page is
+// keyed to the turn-completion version; older pages are stable and use version
+// "0" so the resource host caches them. Capped so huge histories stay cheap.
+function readSessionCalls(Server, encoded, version) {
+  const base = "/api/session/" + encoded + "/message";
+  let path = base + "?order=desc&limit=" + String(MODEL_CALLS_PAGE_LIMIT) + "&type=assistant";
+  let pageVersion = version;
+  const messages = [];
+  let generation = "";
+  let complete = false;
+  for (let page = 0; page < MODEL_CALLS_MAX_PAGES; page++) {
+    const res = Server.Resource(path, pageVersion);
+    if (!res) break;
+    generation += (generation === "" ? "" : ":") + String(res.generation !== undefined ? res.generation : "");
+    const json = res.json;
+    if (json === null || typeof json !== "object" || !Array.isArray(json.data)) {
+      if (page === 0 && res.error) {
+        return { data: null, error: String(res.error), generation: generation };
+      }
+      break;
+    }
+    for (let i = 0; i < json.data.length; i++) messages.push(json.data[i]);
+    const cursor = json.cursor;
+    const next = cursor !== null && typeof cursor === "object" && typeof cursor.next === "string" && cursor.next !== "" ? cursor.next : null;
+    if (next === null) {
+      complete = true;
+      break;
+    }
+    if (page === MODEL_CALLS_MAX_PAGES - 1) break;
+    path = base + "?limit=" + String(MODEL_CALLS_PAGE_LIMIT) + "&type=assistant&cursor=" + Server.EncodeUri(next);
+    pageVersion = "0";
   }
-  const sorted = models.slice().sort(function (a, b) {
+  return { data: { messages: messages, truncated: !complete }, error: null, generation: generation };
+}
+
+function formatStepError(error) {
+  if (error === null || error === undefined || error === false || error === "") return null;
+  if (typeof error !== "object") {
+    const text = String(error);
+    return { text: text, full: text };
+  }
+  const data = error.data !== null && typeof error.data === "object" ? error.data : null;
+  const status = num(error.status) || num(error.statusCode) || (data ? num(data.status) || num(data.statusCode) : 0);
+  let message = typeof error.message === "string" ? error.message : "";
+  if (!message && data && typeof data.message === "string") message = data.message;
+  const type = typeof error.type === "string" ? error.type : "";
+  if (!message) message = type || "step failed";
+  let text = message;
+  if (status > 0 && text.indexOf(String(status)) < 0) text += " (" + String(status) + ")";
+  const full = [];
+  if (type) full.push(type);
+  full.push(message);
+  if (status > 0) full.push("HTTP " + String(status));
+  const retryAfterMs = num(error.retryAfterMs);
+  if (retryAfterMs > 0) full.push("retry after " + fmtDuration(retryAfterMs));
+  return { text: text, full: full.join(" \u00b7 ") };
+}
+
+function summarizeSessionCalls(messages) {
+  const byModel = {};
+  const models = [];
+  let total = 0;
+  let failed = 0;
+  let lastError = null;
+  for (let i = 0; i < messages.length; i++) {
+    const m = messages[i];
+    if (!m || typeof m !== "object" || m.type !== "assistant") continue;
+    const model = m.model !== null && typeof m.model === "object" ? m.model : null;
+    const provider = model ? model.providerID || model.providerId || "" : "";
+    const id = model ? model.id || model.modelId || "unknown" : "unknown";
+    const variant = model && model.variant ? model.variant : "default";
+    const key = provider + "/" + id + "#" + variant;
+    let entry = byModel[key];
+    if (!entry) {
+      entry = { key: key, label: model ? modelLabel({ model: model }) : "Unknown model", calls: 0, failed: 0 };
+      byModel[key] = entry;
+      models.push(entry);
+    }
+    entry.calls += 1;
+    total += 1;
+    const stepFailed = Boolean(m.error || m.finish === "error");
+    if (stepFailed) {
+      entry.failed += 1;
+      failed += 1;
+      if (!lastError) {
+        lastError = formatStepError(m.error) || { text: "step failed", full: "A session step finished with an error" };
+      }
+    }
+  }
+  models.sort(function (a, b) {
+    if (b.calls !== a.calls) return b.calls - a.calls;
+    return a.label < b.label ? -1 : a.label > b.label ? 1 : 0;
+  });
+  return { total: total, failed: failed, lastError: lastError, models: models };
+}
+
+function buildModelCallsCard(statsState, callsState) {
+  if (!statsState.data) return placeholderCard("model-calls", "Model calls", statsState.error);
+  const st = statsState.data;
+  const allModels = Array.isArray(st.models) ? st.models : [];
+  const sorted = allModels.slice().sort(function (a, b) {
     return totalTokens(b && b.tokens) - totalTokens(a && a.tokens);
   });
-  let maxTokens = 1;
-  for (let i = 0; i < sorted.length; i++) {
-    const t = totalTokens(sorted[i] && sorted[i].tokens);
-    if (t > maxTokens) maxTokens = t;
+  let allTimeCalls = 0;
+  for (let i = 0; i < sorted.length; i++) allTimeCalls += num(sorted[i] && sorted[i].steps);
+
+  const nodes = [];
+  const sessionNodes = [];
+  let sessionCaption = null;
+  if (callsState.error) {
+    sessionNodes.push(ui.text("Could not load session calls: " + String(callsState.error), {
+      key: "session-calls-error",
+      size: 11,
+      color: "status-danger",
+      wrap: true,
+    }));
+  } else if (!callsState.data) {
+    sessionNodes.push(ui.text("Loading\u2026", { key: "session-calls-loading", size: 11, color: "text-weak" }));
+  } else {
+    const summary = summarizeSessionCalls(callsState.data.messages);
+    sessionCaption = fmtCalls(summary.total) + (summary.failed > 0 ? " \u00b7 " + fmtInt(summary.failed) + " failed" : "");
+    if (summary.models.length === 0) {
+      sessionNodes.push(ui.text("No calls in this session yet.", { key: "session-calls-empty", size: 12, color: "text-weak", wrap: true }));
+    } else {
+      const shown = summary.models.slice(0, MODEL_CALLS_SESSION_SHOWN);
+      const rest = summary.models.slice(MODEL_CALLS_SESSION_SHOWN);
+      for (let i = 0; i < shown.length; i++) {
+        const m = shown[i];
+        const meta = fmtCalls(m.calls) + (m.failed > 0 ? " \u00b7 " + fmtInt(m.failed) + " failed" : "");
+        sessionNodes.push(ui.row({ key: "session-model-" + i, w: "full", align: "center", gap: 8, justify: "between" }, [
+          ui.text(m.label, {
+            size: 12,
+            color: "text-base",
+            grow: 1,
+            minW: 0,
+            noWrap: true,
+            truncate: true,
+            help: m.label,
+          }),
+          ui.text(meta, {
+            size: 11,
+            color: "text-weak",
+            mono: true,
+            tabular: true,
+            noWrap: true,
+          }),
+        ]));
+      }
+      if (rest.length > 0) {
+        let restCalls = 0;
+        let restFailed = 0;
+        for (let i = 0; i < rest.length; i++) {
+          restCalls += rest[i].calls;
+          restFailed += rest[i].failed;
+        }
+        const meta = fmtCalls(restCalls) + (restFailed > 0 ? " \u00b7 " + fmtInt(restFailed) + " failed" : "");
+        sessionNodes.push(ui.row({ key: "session-model-rest", w: "full", align: "center", gap: 8, justify: "between" }, [
+          ui.text("Other (" + rest.length + " models)", { size: 11, color: "text-weaker", grow: 1, minW: 0, noWrap: true, truncate: true }),
+          ui.text(meta, { size: 11, color: "text-weaker", mono: true, tabular: true, noWrap: true }),
+        ]));
+      }
+    }
+    if (summary.lastError) {
+      sessionNodes.push(ui.text("Last error: " + summary.lastError.text, {
+        key: "session-calls-last-error",
+        size: 11,
+        color: "status-danger",
+        noWrap: true,
+        truncate: true,
+        help: summary.lastError.full,
+      }));
+    }
+    if (callsState.data.truncated) {
+      sessionNodes.push(ui.text("Counting only the latest " + fmtCalls(summary.total) + " (page cap reached).", {
+        key: "session-calls-truncated",
+        size: 10,
+        color: "text-weaker",
+        wrap: true,
+      }));
+    }
   }
-  const limit = 6;
-  const shown = sorted.slice(0, limit);
-  const rest = sorted.slice(limit);
-  const rows = [];
-  for (let i = 0; i < shown.length; i++) {
-    const m = shown[i] || {};
-    const t = totalTokens(m.tokens);
-    const label = modelLabel(m);
-    rows.push(ui.col({ key: "model-" + i, w: "full", gap: 3 }, [
-      ui.row({ w: "full", align: "center", gap: 8, justify: "between" }, [
-        ui.text(label, {
-          size: 12,
-          color: "text-base",
-          grow: 1,
-          minW: 0,
-          noWrap: true,
-          truncate: true,
-          help: label,
-        }),
-        ui.text(fmtCompact(t) + " tok", {
+  const sessionHeader = [
+    ui.text("This session", { key: "session-calls-title", size: 11, weight: "semibold", color: "text-weak", noWrap: true }),
+  ];
+  if (sessionCaption) {
+    sessionHeader.push(ui.text(sessionCaption, {
+      key: "session-calls-caption",
+      size: 11,
+      color: "text-weaker",
+      mono: true,
+      tabular: true,
+      noWrap: true,
+    }));
+  }
+  nodes.push(ui.col({ key: "session-calls", w: "full", gap: 4 }, [
+    ui.row({ key: "session-calls-header", w: "full", align: "center", gap: 8, justify: "between" }, sessionHeader),
+  ].concat(sessionNodes)));
+
+  const allTimeNodes = [];
+  if (sorted.length === 0) {
+    allTimeNodes.push(ui.text("No model calls yet.", { key: "all-calls-empty", size: 12, color: "text-weak", wrap: true }));
+  } else {
+    let maxTokens = 1;
+    for (let i = 0; i < sorted.length; i++) {
+      const t = totalTokens(sorted[i] && sorted[i].tokens);
+      if (t > maxTokens) maxTokens = t;
+    }
+    const shown = sorted.slice(0, MODEL_CALLS_MODELS_SHOWN);
+    const rest = sorted.slice(MODEL_CALLS_MODELS_SHOWN);
+    for (let i = 0; i < shown.length; i++) {
+      const m = shown[i] || {};
+      const t = totalTokens(m.tokens);
+      const label = modelLabel(m);
+      allTimeNodes.push(ui.col({ key: "model-" + i, w: "full", gap: 3 }, [
+        ui.row({ w: "full", align: "center", gap: 8, justify: "between" }, [
+          ui.text(label, {
+            size: 12,
+            color: "text-base",
+            grow: 1,
+            minW: 0,
+            noWrap: true,
+            truncate: true,
+            help: label,
+          }),
+          ui.text(fmtCompact(t) + " tok", {
+            size: 11,
+            color: "text-weak",
+            mono: true,
+            tabular: true,
+            noWrap: true,
+          }),
+        ]),
+        ui.row({ w: "full", align: "center", gap: 8 }, [
+          ui.progressBar({
+            value: t,
+            max: maxTokens,
+            height: 3,
+            tone: "accent",
+            grow: 1,
+            label: "Token share",
+          }),
+          ui.text(fmtCalls(m.steps), {
+            size: 10,
+            color: "text-weaker",
+            w: 64,
+            textAlign: "end",
+            tabular: true,
+            noWrap: true,
+          }),
+        ]),
+      ]));
+    }
+    if (rest.length > 0) {
+      let restTokens = 0;
+      let restCalls = 0;
+      for (let i = 0; i < rest.length; i++) {
+        restTokens += totalTokens(rest[i] && rest[i].tokens);
+        restCalls += num(rest[i] && rest[i].steps);
+      }
+      allTimeNodes.push(ui.row({ key: "model-rest", w: "full", align: "center", gap: 8, justify: "between" }, [
+        ui.text("Other (" + rest.length + " models)", { size: 11, color: "text-weaker", grow: 1, minW: 0, noWrap: true, truncate: true }),
+        ui.text(fmtCompact(restTokens) + " tok \u00b7 " + fmtCalls(restCalls), {
           size: 11,
-          color: "text-weak",
+          color: "text-weaker",
           mono: true,
           tabular: true,
           noWrap: true,
         }),
-      ]),
-      ui.row({ w: "full", align: "center", gap: 8 }, [
-        ui.progressBar({
-          value: t,
-          max: maxTokens,
-          height: 3,
-          tone: "accent",
-          grow: 1,
-          label: "Token share",
-        }),
-        ui.text(fmtInt(m.steps) + " steps", {
-          size: 10,
-          color: "text-weaker",
-          w: 58,
-          textAlign: "end",
-          tabular: true,
-          noWrap: true,
-        }),
-      ]),
-    ]));
-  }
-  if (rest.length > 0) {
-    let restTokens = 0;
-    let restSteps = 0;
-    for (let i = 0; i < rest.length; i++) {
-      restTokens += totalTokens(rest[i] && rest[i].tokens);
-      restSteps += num(rest[i] && rest[i].steps);
+      ]));
     }
-    rows.push(ui.row({ key: "model-rest", w: "full", align: "center", gap: 8, justify: "between" }, [
-      ui.text("Other (" + rest.length + " models)", { size: 11, color: "text-weaker", grow: 1, minW: 0, noWrap: true, truncate: true }),
-      ui.text(fmtCompact(restTokens) + " tok \u00b7 " + fmtInt(restSteps) + " steps", {
-        size: 11,
-        color: "text-weaker",
-        mono: true,
-        tabular: true,
-        noWrap: true,
-      }),
-    ]));
   }
-  return card("models", "Models", fmtInt(sorted.length), rows);
+  nodes.push(ui.col({ key: "all-calls", w: "full", gap: 4 }, [
+    ui.row({ key: "all-calls-header", w: "full", align: "center", gap: 8, justify: "between" }, [
+      ui.text("All time", { size: 11, weight: "semibold", color: "text-weak", noWrap: true }),
+      ui.text(sorted.length + (sorted.length === 1 ? " model" : " models"), { size: 11, color: "text-weaker", noWrap: true }),
+    ]),
+  ].concat(allTimeNodes)));
+
+  nodes.push(ui.text(
+    "Model call = one model generation step; a turn with tool calls uses several. This session counts its persisted assistant steps; subagent sessions are included in All time only.",
+    { key: "calls-note", size: 10, color: "text-weaker", wrap: true }
+  ));
+
+  return card("model-calls", "Model calls", fmtInt(allTimeCalls), nodes);
 }
 
 function buildToolTimingCard(state) {
@@ -1090,6 +1304,10 @@ module.exports = plugin.defineWindow(function (ctx) {
         String(session && session.usageCreated !== undefined && session.usageCreated !== null ? session.usageCreated : ""),
         String(refreshTick),
       ].join(":");
+      // Current-session call counts follow the same turn-completion cadence as
+      // Turn Timing, so older message pages are cached and never re-read while
+      // tokens stream.
+      const callsState = readSessionCalls(Server, encoded, timingVersion);
       const timingRes = Server.Resource(
         "/api/session/" + encoded + "/message?order=desc&limit=" + String(TIMING_PAGE_LIMIT),
         timingVersion
@@ -1114,6 +1332,7 @@ module.exports = plugin.defineWindow(function (ctx) {
         String(contextRes && contextRes.generation !== undefined ? contextRes.generation : -1),
         String(statsRes && statsRes.generation !== undefined ? statsRes.generation : -1),
         String(timingRes && timingRes.generation !== undefined ? timingRes.generation : -1),
+        String(callsState.generation),
       ].join("|");
 
       return view.Memo("session-usage-panel", memoVersion, function () {
@@ -1123,8 +1342,6 @@ module.exports = plugin.defineWindow(function (ctx) {
             ui.text("No session selected.", { size: 12, color: "text-weak" }),
           ]);
         }
-
-        const statsModels = statsState.data && Array.isArray(statsState.data.models) ? statsState.data.models : [];
 
         const header = ui.row({ key: "header", w: "full", align: "center", gap: 8, px: 14, pt: 12, pb: 8 }, [
           ui.col({ key: "heading", grow: 1, minW: 0, gap: 1 }, [
@@ -1149,7 +1366,7 @@ module.exports = plugin.defineWindow(function (ctx) {
           buildLastMessageCard(session),
           buildTimingCard(timingState, session),
           buildOverallCard(statsState),
-          buildModelsCard(statsModels),
+          buildModelCallsCard(statsState, callsState),
           buildToolTimingCard(statsState),
         ]);
 

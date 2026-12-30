@@ -123,6 +123,25 @@ window.__fixtures = {
     })(),
     cursor: { previous: "cursor_test_previous", next: "cursor_test_next" },
   },
+  // Assistant-only pages followed by Model calls (newest first, then one older
+  // cursor page): 3 deepseek default calls (1 failed 429), 2 flint default
+  // calls, and 1 deepseek #high call in the current session.
+  "/api/session/ses_test0000000000000000000/message?order=desc&limit=200&type=assistant": {
+    data: [
+      { id: "call_step_final", type: "assistant", model: { id: "deepseek-v4.1-flash-free", providerID: "opencode", variant: "default" }, finish: "stop" },
+      { id: "call_step_failed", type: "assistant", model: { id: "deepseek-v4.1-flash-free", providerID: "opencode", variant: "default" }, finish: "error", error: { type: "provider", message: "Rate limited", status: 429 } },
+      { id: "call_step_tools", type: "assistant", model: { id: "deepseek-v4.1-flash-free", providerID: "opencode", variant: "default" }, finish: "tool-calls" },
+    ],
+    cursor: { next: "cursor_calls_older" },
+  },
+  "/api/session/ses_test0000000000000000000/message?limit=200&type=assistant&cursor=cursor_calls_older": {
+    data: [
+      { id: "call_old_flint_1", type: "assistant", model: { id: "flint-v1.1-free", providerID: "opencode", variant: "default" }, finish: "stop" },
+      { id: "call_old_deepseek_high", type: "assistant", model: { id: "deepseek-v4.1-flash-free", providerID: "opencode", variant: "high" }, finish: "stop" },
+      { id: "call_old_flint_2", type: "assistant", model: { id: "flint-v1.1-free", providerID: "opencode", variant: "default" }, finish: "tool-calls" },
+    ],
+    cursor: {},
+  },
   "/api/experimental/session/stats?tools=detail": {
     data: {
       sessions: 17,

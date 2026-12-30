@@ -218,7 +218,8 @@
     var ctxFixture = fixtures[Object.keys(fixtures).filter(function (k) { return k.indexOf("context/usage") >= 0; })[0]].data;
     var expectedCtxPct = ((ctxFixture.estimatedTotal / ctxFixture.window.limit) * 100);
     var pctRounded = (Math.round(expectedCtxPct * 10) / 10).toFixed(1) + "%";
-    assert(hasText(pctRounded), "context pct " + pctRounded + " not found; texts sample=" + texts.slice(0, 25).join(" | "));
+    assert(hasBadge(pctRounded), "context pct badge " + pctRounded + " not found");
+    assert(texts.filter(function (t) { return t === pctRounded; }).length === 0, "context pct should appear only in the header badge, not as body text");
     assert(hasText("Shell"), "Shell bucket not shown");
     assert(hasText("Code Mode"), "Code Mode bucket not shown");
     assert(hasText("Compaction"), "Compaction bucket not shown");
@@ -291,7 +292,8 @@
     assert(hasText("499 calls"), "all-time deepseek call count missing");
     assert(hasText("85.1K tok \u00b7 10 calls"), "all-time overflow calls missing");
     assert(hasText("Model call = one model generation step; a turn with tool calls uses several. This session counts its persisted assistant steps; subagent sessions are included in All time only."), "model calls note missing");
-    assert(hasBadge("791"), "all-time calls badge missing");
+    assert(hasText("791 calls \u00b7 9 models"), "all-time calls header caption missing");
+    assert(!hasBadge("791"), "top-level Model calls badge should not duplicate the all-time total");
     var callsFirst = resourceCalls.filter(function (c) { return c.path === callsPath; });
     assert(callsFirst.length === 1 && callsFirst[0].version === sid + ":idle:msg_test0000000000000000000::0", "calls first page version not keyed to idle + usageMessageId + tick, got " + (callsFirst[0] && callsFirst[0].version));
     var callsOlder = resourceCalls.filter(function (c) { return c.path === callsOlderPath; });

@@ -249,24 +249,15 @@ function buildContextCard(ctxState) {
 
   const nodes = [];
 
-  nodes.push(ui.row({ key: "used-row", w: "full", align: "center", justify: "between", gap: 8 }, [
-    ui.text(fmtInt(estimated) + " / " + fmtInt(limit), {
-      size: 14,
-      weight: "semibold",
-      color: "text-strong",
-      mono: true,
-      tabular: true,
-      noWrap: true,
-    }),
-    ui.text(fmtPct(pct), {
-      size: 12,
-      weight: "semibold",
-      color: "text-weak",
-      mono: true,
-      tabular: true,
-      noWrap: true,
-    }),
-  ]));
+  nodes.push(ui.text(fmtInt(estimated) + " / " + fmtInt(limit), {
+    key: "used",
+    size: 14,
+    weight: "semibold",
+    color: "text-strong",
+    mono: true,
+    tabular: true,
+    noWrap: true,
+  }));
 
   nodes.push(ui.progressBar({
     key: "context-bar",
@@ -1103,7 +1094,13 @@ function buildModelCallsCard(statsState, callsState) {
   nodes.push(ui.col({ key: "all-calls", w: "full", gap: 4 }, [
     ui.row({ key: "all-calls-header", w: "full", align: "center", gap: 8, justify: "between" }, [
       ui.text("All time", { size: 11, weight: "semibold", color: "text-weak", noWrap: true }),
-      ui.text(sorted.length + (sorted.length === 1 ? " model" : " models"), { size: 11, color: "text-weaker", noWrap: true }),
+      ui.text(fmtCalls(allTimeCalls) + " \u00b7 " + sorted.length + (sorted.length === 1 ? " model" : " models"), {
+        size: 11,
+        color: "text-weaker",
+        mono: true,
+        tabular: true,
+        noWrap: true,
+      }),
     ]),
   ].concat(allTimeNodes)));
 
@@ -1112,7 +1109,7 @@ function buildModelCallsCard(statsState, callsState) {
     { key: "calls-note", size: 10, color: "text-weaker", wrap: true }
   ));
 
-  return card("model-calls", "Model calls", fmtInt(allTimeCalls), nodes);
+  return card("model-calls", "Model calls", null, nodes);
 }
 
 function buildToolTimingCard(state) {

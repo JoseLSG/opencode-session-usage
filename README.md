@@ -18,7 +18,7 @@ A local [OpenCode Desktop](https://opencode.ai) GUI plugin that adds a **Usage**
 | **Last Assistant Message** | The same token breakdown for the latest assistant step, read from live session state. |
 | **Turn Timing** | Last completed turn: total time, median TTFT, throughput, tool share, a model/tool split bar, and the last 6 completed steps with per-step TTFT, model/tool time, and tok/s. |
 | **All Sessions** | Sessions, prompts, calls, active days, streak, cache hit, all-time tokens, recent daily-calls bar chart, and tool success/failure totals. |
-| **Model calls** | This session's calls per model/variant (persisted assistant steps), with failed counts and the latest error (for example a 429 rate limit). All time: top 6 models by total tokens with share bars and call counts, plus `Other (n models)`. |
+| **Model calls** | This session's calls per model/variant (persisted assistant steps), with failed counts and the latest error (for example a 429 rate limit). All time: total calls and model count in the section header, top 6 models by total tokens with share bars and call counts, plus `Other (n models)`. |
 | **Tool Timing** | Top 6 tools by call count with median duration (`durationP50`), relative-duration bars, call counts, and failure/running notes, plus `Other (n tools)`. |
 
 How the numbers are derived:

@@ -2,6 +2,25 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.4.1] - 2026-12-30
+
+### Changed
+
+- **Model calls**: removed the ambiguous top-level call-count badge and moved
+  the all-time total into the **All time** section header (`1,236 calls ·
+  11 models`), alongside the existing **This session** caption
+  (`320 calls · 3 failed`), so each count states its scope.
+- **Context**: the usage percentage now appears once, as the card header
+  badge; the duplicate percentage beside the `estimated / limit` value was
+  removed.
+- Offline tests assert the all-time header caption, that the top-level badge
+  is gone, and that the context percentage appears exactly once.
+
+### Documentation
+
+- Refreshed `docs/preview.png` from a live Desktop capture to show the updated
+  **Context** and **Model calls** cards.
+
 ## [0.4.0] - 2026-12-30
 
 ### Added
